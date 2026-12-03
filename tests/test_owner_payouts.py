@@ -611,3 +611,27 @@ async def test_address_change_confirms_only_the_company_from_application() -> No
     assert outcome.payout is None and outcome.payout_held is None
     assert application.registration_confirmed_at == NOW
 
+
+
+@pytest.mark.asyncio
+async def test_inactive_company_cannot_release_primary_payout_even_after_manual_check():
+    provider = _provider()
+    application = _application(provider=provider)
+    with pytest.raises(PayoutError, match="действующая"):
+        await _confirm(_DB(provider=provider), application, _payment(),
+                       _check(egrul_status="LIQUIDATED"), accept=True)
+    assert application.registration_confirmed_at is None
+
+
+@pytest.mark.asyncio
+async def test_older_company_requires_manual_check_before_release():
+    provider = _provider(Decimal("19"))
+    application = _application(provider=provider)
+    db = _DB(provider=provider)
+    payment = _payment()
+    check = _check(predates_application=True)
+    with pytest.raises(PayoutError, match="ручная сверка"):
+        await _confirm(db, application, payment, check)
+    assert application.registration_confirmed_at is None
+    assert (await _confirm(db, application, payment, check, accept=True)).status == DUE
+    assert application.registration_check["accepted_address_mismatch"]

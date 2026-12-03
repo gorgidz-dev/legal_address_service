@@ -452,8 +452,8 @@ export function RegistrationModal({
 
   const selected = lookup?.candidates.find((candidate) => candidate.inn === selectedInn) || null;
   const mismatched =
-    selected !== null && (selected.address_matches !== true || (initial && selected.name_matches !== true));
-  const canConfirm = selected !== null && selected.found && (!mismatched || manual) && busy === null;
+    selected !== null && (selected.predates_application || selected.address_matches !== true || (initial && selected.name_matches !== true));
+  const canConfirm = selected !== null && selected.found && (!initial || selected.egrul_status === "ACTIVE") && (!mismatched || manual) && busy === null;
 
   async function confirm() {
     if (!selected) return;
@@ -573,6 +573,10 @@ export function RegistrationModal({
           <div className={`payout-check__verdict payout-check__verdict--${mismatched || !selected.found ? "warn" : "ok"}`}>
             {!selected.found ? (
               <><AlertTriangle size={15} /> Компания не найдена в ЕГРЮЛ</>
+            ) : initial && selected.egrul_status !== "ACTIVE" ? (
+              <>Для подтверждения нужна действующая компания</>
+            ) : selected.predates_application ? (
+              <>Дата регистрации раньше заявки — сверьте компанию вручную</>
             ) : mismatched ? (
               <><AlertTriangle size={15} /> {initial ? "Название или адрес не совпали" : "Адрес не совпал"} — сравните вручную</>
             ) : (
@@ -813,6 +817,10 @@ export function ProviderPayoutSettingsModal({
         corr_account: digits(form.corr_account),
         bik: digits(form.bik)
       });
+      if (saved.unresolved_payment_ids.length) {
+        window.alert("Реквизиты сохранены. Проверьте незакрытые ссылки в Т-Банке. Платежи: " +
+          saved.unresolved_payment_ids.join(", "));
+      }
       if (saved.closed_payment_links) {
         // Чек в выданных ссылках был со старыми данными — клиенты получат новые.
         window.alert(

@@ -316,6 +316,7 @@ class RegistrationCheck:
     # заранее неизвестен); смена адреса — по ИНН и адресу (решение владельца).
     expected_name: Optional[str] = None
     name_matches: Optional[bool] = None
+    predates_application: bool = False
     warnings: tuple[str, ...] = ()
 
     def snapshot(self, checked_at: datetime) -> dict[str, Any]:
@@ -361,12 +362,13 @@ def _check_from_party(
     if status != "ACTIVE":
         warnings.append(f"Статус компании в ЕГРЮЛ — {status}.")
     registered = getattr(found, "registration_date", None)
-    if (
+    predates_application = (
         registered is not None
         and initial
         and application.created_at is not None
-        and registered < application.created_at.date()
-    ):
+        and registered < application.created_at.astimezone(MOSCOW).date()
+    )
+    if predates_application:
         warnings.append(
             "Компания зарегистрирована раньше, чем создана заявка, — для первичной "
             "регистрации это подозрительно: та ли это компания?"
@@ -377,6 +379,7 @@ def _check_from_party(
         full_name=found.full_name,
         ogrn=found.ogrn,
         registration_date=registered,
+        predates_application=predates_application,
         egrul_status=status,
         legal_address=found.legal_address,
         our_address=our_address,
@@ -492,7 +495,11 @@ async def confirm_registration(
         # Смена адреса: компания известна заранее — подтверждаем только её.
         raise PayoutError(f"По заявке меняет адрес компания с ИНН {required_inn}, а не {check.inn}.")
     initial = application.type == "initial_registration"
-    mismatched = check.address_matches is not True or (initial and check.name_matches is not True)
+    if initial and check.egrul_status != "ACTIVE":
+        raise PayoutError("Для первичной регистрации нужна действующая компания в ЕГРЮЛ.")
+    if initial and check.predates_application and not accept_address_mismatch:
+        raise PayoutError("Дата регистрации раньше заявки — требуется ручная сверка.")
+    mismatched = check.predates_application or check.address_matches is not True or (initial and check.name_matches is not True)
     if mismatched and not accept_address_mismatch:
         raise PayoutError(
             ("Название или юрадрес" if initial else "Юрадрес")

@@ -99,11 +99,12 @@ async def set_provider_payout_settings(
         )
     await db.commit()
     closed_links = 0
+    unresolved = []
     if payload.model_fields_set & _RECEIPT_FIELDS:
         # Импорт здесь: роутер оплат тяжёлый, а нужен только при смене данных чека.
         from app.routers.payments import retire_links_with_outdated_receipts
 
-        closed_links = await retire_links_with_outdated_receipts(db, provider_id)
+        closed_links, unresolved = await retire_links_with_outdated_receipts(db, provider_id)
         provider = await db.get(Provider, provider_id)
     return ProviderPayoutSettingsRead(
         provider_id=provider.id,
@@ -118,5 +119,6 @@ async def set_provider_payout_settings(
         kpp=provider.kpp,
         phone=provider.phone,
         receipt_vat=provider.receipt_vat,
+        unresolved_payment_ids=unresolved,
         closed_payment_links=closed_links,
     )

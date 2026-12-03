@@ -45,6 +45,7 @@ class RegistrationCheckRead(BaseModel):
     address_matches: Optional[bool] = None
     expected_name: Optional[str] = None
     name_matches: Optional[bool] = None
+    predates_application: bool = False
     warnings: list[str] = []
 
 
@@ -113,6 +114,7 @@ class ProviderPayoutSettingsRead(BaseModel):
     phone: Optional[str] = None
     receipt_vat: Optional[str] = None
     # Сколько выданных ссылок на оплату закрыто: чек в них был со старыми данными.
+    unresolved_payment_ids: list[UUID] = []
     closed_payment_links: int = 0
 
 

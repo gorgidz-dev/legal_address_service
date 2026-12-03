@@ -359,8 +359,10 @@ _SUPPLIER_MISSING_KEY = "receipt_supplier_missing"
 
 async def _receipt_outdated(db: AsyncSession, application: Application, payment: Payment) -> bool:
     """Чек в выданной ссылке не совпадает с нынешними данными собственника и схемой."""
-    if not settings.tbank_receipts_enabled or not isinstance(payment.receipt, dict):
+    if not settings.tbank_receipts_enabled:
         return False
+    if not isinstance(payment.receipt, dict):
+        return True
     supplier = None
     if tbank_receipts.agent_receipts():
         provider = await db.get(Provider, application.provider_id) if application.provider_id else None
@@ -371,7 +373,7 @@ async def _receipt_outdated(db: AsyncSession, application: Application, payment:
     return not tbank_receipts.receipt_is_current(payment.receipt, supplier)
 
 
-async def retire_links_with_outdated_receipts(db: AsyncSession, provider_id: UUID) -> int:
+async def retire_links_with_outdated_receipts(db: AsyncSession, provider_id: UUID) -> tuple[int, list[UUID]]:
     """Админ изменил данные собственника для чека: выданные, но не оплаченные
     ссылки Т-Банка по его заявкам закрываем в банке — иначе клиент с уже
     открытой формой оплаты получил бы чек со старыми реквизитами. Новую ссылку
@@ -382,10 +384,7 @@ async def retire_links_with_outdated_receipts(db: AsyncSession, provider_id: UUI
     ссылку заменит следующий initiate (_receipt_outdated). Возвращает, сколько
     ссылок закрыто.
     """
-    try:
-        get_tbank_service()
-    except TBankNotConfigured:
-        return 0
+    unresolved = []
     rows = (
         await db.execute(
             select(Payment.id, Payment.application_id)
@@ -408,10 +407,13 @@ async def retire_links_with_outdated_receipts(db: AsyncSession, provider_id: UUI
             await db.commit()
         except HTTPException:
             await db.rollback()
+            unresolved.append(payment_id)
             continue
         if still_open is None:
             closed += 1
-    return closed
+        elif still_open.status in _ACTIVE:
+            unresolved.append(payment_id)
+    return closed, unresolved
 
 
 async def _receipt_supplier(db: AsyncSession, application: Application) -> tbank_receipts.Supplier:

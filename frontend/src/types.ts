@@ -905,6 +905,7 @@ export interface RegistrationCheck {
   address_matches: boolean | null;
   /** Первичная регистрация: название, с которым сверяем, и совпало ли оно. */
   expected_name: string | null;
+  predates_application: boolean;
   name_matches: boolean | null;
   warnings: string[];
 }
@@ -946,6 +947,7 @@ export interface ProviderPayoutSettings {
   phone: string | null;
   receipt_vat: ReceiptVat | null;
   /** Сколько выданных ссылок на оплату закрыто: чек в них был со старыми данными. */
+  unresolved_payment_ids: string[];
   closed_payment_links: number;
 }
 
