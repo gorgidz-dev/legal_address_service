@@ -7,7 +7,7 @@ from uuid import UUID
 
 from datetime import date, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import func, literal_column, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,6 +55,7 @@ from app.schemas.auth import CurrentUserRead
 from app.services.address_photos import photo_to_public_dict
 from app.services.auth_security import hash_password_async
 from app.services.auth_sessions import create_session, extract_request_metadata
+from app.services.email_outbox import send_email
 from app.services.email_verification import issue_verification
 from app.services.user_create import try_persist_user
 from app.services.rate_limit import (
@@ -554,6 +555,7 @@ async def public_address_detail(
 async def create_provider_request(
     payload: ProviderConnectionRequestCreate,
     request: Request,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ) -> ProviderConnectionRequest:
     _, ip = extract_request_metadata(request)
@@ -564,10 +566,22 @@ async def create_provider_request(
         **payload.model_dump(),
         status=OwnerConnectionRequestStatus.NEW.value,
     )
+    admin_emails = (await db.scalars(
+        select(User.email).where(User.role == UserRole.ADMIN.value, User.is_active.is_(True))
+    )).all()
     db.add(new_request)
     await record_attempt(db, "provider_request", keys, succeeded=True)
     await db.commit()
     await db.refresh(new_request)
+    queue_url = settings.public_base_url.rstrip("/") + "/app/provider-requests"
+    for email in admin_emails:
+        background_tasks.add_task(
+            send_email,
+            to=email,
+            subject="uradres.net — новая заявка собственника",
+            body=f"Поступила заявка на подключение адресов: {new_request.company_name}.\n"
+                 f"Откройте очередь «Заявки собственников», чтобы проверить данные: {queue_url}",
+        )
     return new_request
 
 
