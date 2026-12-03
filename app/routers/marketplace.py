@@ -669,14 +669,7 @@ async def create_public_client_application(
     try:
         await db.flush()
 
-        # Платёжный flow: для физика — SBP инициируется отдельным /payments/initiate.
-        # Для юр.лица (только в address_change) — создаём manual_invoice плейсхолдер
-        # сразу, чтобы admin/owner видел заявку с ожидающим счётом.
-        is_juridical = (
-            isinstance(payload, PublicClientApplicationCreateAddressChange)
-            and payload.payer_type == PaymentPayerType.JURIDICAL
-        )
-        if is_juridical:
+        if isinstance(payload, PublicClientApplicationCreateAddressChange):
             amount_kopeks = _compute_amount_kopeks(address, application)
             invoice_payment = Payment(
                 application_id=application.id,
@@ -691,7 +684,7 @@ async def create_public_client_application(
             db.add(invoice_payment)
             await db.flush()
             create_message = (
-                "Собственник загрузит счёт. После оплаты администратор подтвердит платёж вручную."
+                "Собственник выставит счёт и подтвердит поступление средств после вашей оплаты."
             )
         else:
             create_message = (

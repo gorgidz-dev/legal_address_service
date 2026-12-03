@@ -144,8 +144,8 @@ def test_juridical_address_change_creates_manual_invoice_payment(monkeypatch) ->
     assert created_payment.currency == "RUR"
 
 
-def test_juridical_individual_default_does_not_create_payment_row(monkeypatch) -> None:
-    """При payer_type=individual (или его отсутствии) Payment не создаётся в create."""
+def test_legacy_individual_selection_still_creates_owner_invoice(monkeypatch) -> None:
+    """Старый клиент с payer_type=individual тоже получает счёт собственника."""
     address_id = uuid4()
     provider_id = uuid4()
     now = datetime.now(timezone.utc)
@@ -248,4 +248,4 @@ def test_juridical_individual_default_does_not_create_payment_row(monkeypatch) -
 
     assert response.status_code == 201, response.text
     payments_in_create = [item for item in fake_db.added if isinstance(item, Payment)]
-    assert payments_in_create == []  # individual path: Payment is created later via /payments/initiate
+    assert [payment.provider for payment in payments_in_create] == ["manual_invoice"]

@@ -319,6 +319,7 @@ function ownerCanUploadDocuments(application: OwnerApplication | null): boolean 
 }
 
 function ownerNextStepLabel(application: OwnerApplication): string {
+  if (application.type === "address_change" && application.status === "awaiting_payment") return "Счёт и подтверждение оплаты";
   if (application.available_actions.length) {
     return application.available_actions.map((action) => ownerActionLabels[action] || action).join(", ");
   }
@@ -1726,10 +1727,12 @@ const TBANK_PROCESSING = new Set([
  * карточка ждёт: опрашивает статус, пока банк не подтвердит оплату.
  */
 function SbpPaymentPanel({
+  addressChange,
   applicationId,
   onPaid
 }: {
   applicationId: string;
+  addressChange: boolean;
   onPaid: () => void;
 }) {
   const [payment, setPayment] = useState<Payment | null>(null);
@@ -1857,7 +1860,7 @@ function SbpPaymentPanel({
         <p className="pay-panel__muted">
           Скачайте счёт от собственника, оплатите по реквизитам и приложите
           платёжное поручение. После подтверждения собственником заявка перейдёт
-          к подготовке документов.
+          на проверку площадки.
         </p>
         <PaymentAttachmentsPanel
           paymentId={payment.id}
@@ -1869,6 +1872,14 @@ function SbpPaymentPanel({
         ) : null}
       </div>
     );
+  }
+
+  if (addressChange) {
+    return <div className="pay-panel">
+      {payment ? "Для сверки прежнего платежа обратитесь к администратору." :
+        <Button disabled={busy} onClick={pay}>Запросить счёт собственника</Button>}
+      {payError && <InlineError message={payError} />}
+    </div>;
   }
 
   // Старый путь CDEK Pay: QR и ссылка в банк (провайдер так и не включался).
@@ -2281,6 +2292,7 @@ function ClientDashboardView({
                     {selectedApplication.status === "awaiting_payment" ? (
                       <div className="cab-actions">
                         <SbpPaymentPanel
+                          addressChange={selectedApplication.type === "address_change"}
                           key={selectedApplication.id}
                           applicationId={selectedApplication.id}
                           onPaid={() => setRefreshKey((value) => value + 1)}
@@ -2529,7 +2541,8 @@ function OwnerDashboardView({
   const publishedCount = addresses.filter((address) => address.publication_status === "published").length;
   const availableCount = addresses.filter((address) => address.is_available).length;
   const actionableCount = applications.filter(
-    (application) => application.available_actions.length > 0 || ownerCanUploadDocuments(application)
+    (application) => application.available_actions.length > 0 || ownerCanUploadDocuments(application) ||
+      (application.type === "address_change" && application.status === "awaiting_payment")
   ).length;
 
   useEffect(() => {

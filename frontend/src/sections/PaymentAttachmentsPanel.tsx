@@ -68,6 +68,19 @@ export function PaymentAttachmentsPanel({
     }
   }
 
+  async function generate() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.generateInvoice(paymentId);
+      reload();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Не удалось сформировать счёт.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function confirm() {
     if (!window.confirm("Подтвердить поступление средств по счёту?")) return;
     setBusy(true);
@@ -122,7 +135,12 @@ export function PaymentAttachmentsPanel({
             </span>
           )}
         </div>
-        {viewerRole === "owner" && (
+        {viewerRole === "owner" && !invoice && !paid && (
+          <button type="button" className="ds-btn ds-btn--primary ds-btn--sm" disabled={busy} onClick={generate}>
+            Сформировать счёт с QR
+          </button>
+        )}
+        {viewerRole === "owner" && !paid && (
           <button
             type="button"
             className="ds-btn ds-btn--ghost ds-btn--sm"

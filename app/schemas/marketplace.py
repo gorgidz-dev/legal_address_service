@@ -97,11 +97,8 @@ class PublicClientApplicationCreateAddressChange(_PublicClientApplicationCreateB
     type: Literal[ApplicationType.ADDRESS_CHANGE] = ApplicationType.ADDRESS_CHANGE
     client_inn: INNLegal
     notice_period: NoticePeriod = NoticePeriod.ONE_MONTH
-    # Для смены адреса клиент выбирает способ оплаты: СБП от физлица или счёт на ЮЛ.
-    # При INITIAL_REGISTRATION ЮЛ ещё не существует, поэтому payer_type всегда individual.
-    payer_type: Literal[PaymentPayerType.INDIVIDUAL, PaymentPayerType.JURIDICAL] = (
-        PaymentPayerType.INDIVIDUAL
-    )
+    # individual принимается для совместимости со старыми версиями формы.
+    payer_type: Literal[PaymentPayerType.INDIVIDUAL, PaymentPayerType.JURIDICAL] = PaymentPayerType.JURIDICAL
 
 
 PublicClientApplicationCreate = Annotated[

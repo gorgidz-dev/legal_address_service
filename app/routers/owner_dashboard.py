@@ -72,7 +72,8 @@ async def get_owner_dashboard(
         .join(Address, Address.id == Application.address_id)
         .where(
             Application.provider_id == user.provider_id,
-            Application.status.in_(OWNER_VISIBLE_STATUSES),
+            (Application.status.in_(OWNER_VISIBLE_STATUSES) |
+             ((Application.type == "address_change") & Application.status.in_(["awaiting_payment", "paid", "admin_review"]))),
         )
         .order_by(Application.created_at.desc())
     )
@@ -81,7 +82,8 @@ async def get_owner_dashboard(
         for application, address in applications_result.all()
         if application.provider_id == user.provider_id
         and address.provider_id == user.provider_id
-        and application.status in OWNER_VISIBLE_STATUSES
+        and (application.status in OWNER_VISIBLE_STATUSES or
+             (application.type == "address_change" and application.status in {"awaiting_payment", "paid", "admin_review"}))
     ]
 
     application_ids = [application.id for application, _ in rows]

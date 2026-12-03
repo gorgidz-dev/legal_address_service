@@ -310,7 +310,7 @@ type ClientApplicationForm = {
   password: string;
   term_months: 6 | 11;
   has_correspondence_service: boolean;
-  payer_type: "individual" | "juridical";
+
 };
 
 const initialClientApplicationForm: ClientApplicationForm = {
@@ -323,7 +323,7 @@ const initialClientApplicationForm: ClientApplicationForm = {
   password: "",
   term_months: 11,
   has_correspondence_service: false,
-  payer_type: "individual",
+
 };
 
 const NEW_ADDRESS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -998,7 +998,7 @@ export default function PublicCatalog({
             type: "address_change",
             client_inn: applicationForm.client_inn.trim(),
             notice_period: "1m",
-            payer_type: applicationForm.payer_type,
+            payer_type: "juridical",
           };
     try {
       const result = await api.createPublicApplication(payload);
@@ -1811,25 +1811,7 @@ export default function PublicCatalog({
                     required
                   />
                 </label>
-                <label className="field">
-                  <span>Способ оплаты</span>
-                  <div className="segmented public-segmented">
-                    <button
-                      className={applicationForm.payer_type === "individual" ? "selected" : ""}
-                      onClick={() => setApplicationForm({ ...applicationForm, payer_type: "individual" })}
-                      type="button"
-                    >
-                      Я плачу как физлицо (СБП)
-                    </button>
-                    <button
-                      className={applicationForm.payer_type === "juridical" ? "selected" : ""}
-                      onClick={() => setApplicationForm({ ...applicationForm, payer_type: "juridical" })}
-                      type="button"
-                    >
-                      Счёт на юр.лицо
-                    </button>
-                  </div>
-                </label>
+                <p>Собственник выставит счёт с банковскими реквизитами в вашем кабинете.</p>
               </>
             )}
 

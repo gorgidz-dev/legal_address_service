@@ -613,6 +613,26 @@ async def _initiate(db: AsyncSession, payload: PaymentInitiateRequest, user: Use
     # Это покрывает и manual_invoice (создан вместе с заявкой), и повторный клик.
     # Исключение — просроченная ссылка Т-Банка: её закрываем и выдаём новую.
     active = await _find_active_payment(db, application.id)
+    if application.type == "address_change":
+        if active and active.provider == PaymentProvider.MANUAL_INVOICE.value:
+            return active
+        if active:
+            raise HTTPException(409, "По заявке есть прежняя ссылка оплаты. Обратитесь к администратору для сверки.")
+        payment = Payment(application_id=application.id, provider="manual_invoice", payer_type="juridical",
+                          status="awaiting_user", amount_kopeks=await _compute_amount_kopeks(db, application),
+                          currency="RUR", pay_for=_pay_for_label(application), initiated_by=user.id)
+        db.add(payment)
+        try:
+            await db.commit()
+        except IntegrityError:
+            application_id = payload.application_id
+            await db.rollback()
+            existing = await _find_active_payment(db, application_id)
+            if existing and existing.provider == "manual_invoice":
+                return existing
+            raise
+        await db.refresh(payment)
+        return payment
     if active is not None:
         dead = _tbank_link_dead(active, utcnow())
         if active.provider == PaymentProvider.TBANK.value:
@@ -1279,12 +1299,17 @@ async def upload_payment_attachment(
     if not content:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Файл пустой")
 
+    return await _save_payment_attachment(db, payment, application, user, kind, content,
+                                          file.filename or kind.value, file.content_type or "application/octet-stream")
+
+
+async def _save_payment_attachment(db, payment, application, user, kind, content, filename, mime):
     file_record = await create_stored_file_record(
         db=db,
         content=content,
         kind=f"payment_{kind.value}",
-        original_filename=file.filename or kind.value,
-        content_type=file.content_type or "application/octet-stream",
+        original_filename=filename,
+        content_type=mime,
         application_id=application.id,
         uploaded_by=user.id,
     )
@@ -1317,6 +1342,40 @@ async def upload_payment_attachment(
     return _payment_attachment_read(attachment, file_record)
 
 
+@router.post("/{payment_id}/invoice", response_model=PaymentAttachmentRead)
+async def generate_owner_invoice(payment_id: UUID, db: AsyncSession = Depends(get_db),
+                                 user: User = Depends(get_current_user)) -> PaymentAttachmentRead:
+    from app.models.client import Client
+    from app.services.owner_invoice import build_invoice
+    from app.services.owner_payouts import MOSCOW
+    from starlette.concurrency import run_in_threadpool
+
+    payment, application, address = await _load_payment_ctx(db, payment_id)
+    if _payment_role(user, application, address) != "owner" or user.provider_id != application.provider_id:
+        raise HTTPException(403, "Счёт выставляет собственник по своей заявке")
+    payment = await lock_payment(db, payment_id)
+    if (payment.provider != "manual_invoice" or payment.status not in _ACTIVE
+            or application.status != "awaiting_payment" or application.type != "address_change"):
+        raise HTTPException(409, "Счёт доступен по заявке на смену адреса, ожидающей оплаты")
+    existing = (await db.execute(select(PaymentAttachment, StoredFile)
+                .join(StoredFile, StoredFile.id == PaymentAttachment.file_id)
+                .where(PaymentAttachment.payment_id == payment_id, PaymentAttachment.kind == "invoice")
+                .order_by(PaymentAttachment.created_at.desc()).limit(1))).first()
+    if existing:
+        return _payment_attachment_read(*existing)
+    provider = await db.get(Provider, user.provider_id)
+    client = await db.get(Client, application.client_id)
+    if not client:
+        raise HTTPException(409, "В заявке отсутствуют реквизиты компании")
+    try:
+        content = await run_in_threadpool(build_invoice, provider, client, application, address, payment,
+                                          utcnow().astimezone(MOSCOW).date())
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return await _save_payment_attachment(db, payment, application, user, PaymentAttachmentKind.INVOICE,
+                                          content, f"Счёт-{payment.id.hex[:16].upper()}.pdf", "application/pdf")
+
+
 @router.get(
     "/{payment_id}/attachments", response_model=list[PaymentAttachmentRead]
 )
@@ -1333,7 +1392,7 @@ async def list_payment_attachments(
             select(PaymentAttachment, StoredFile)
             .join(StoredFile, StoredFile.id == PaymentAttachment.file_id)
             .where(PaymentAttachment.payment_id == payment_id)
-            .order_by(PaymentAttachment.created_at.asc())
+            .order_by(PaymentAttachment.created_at.desc())
         )
     ).all()
     return [_payment_attachment_read(att, file) for att, file in rows]
@@ -1421,7 +1480,7 @@ async def confirm_payment_receipt(
             title="Оплата подтверждена",
             message=(
                 "Собственник подтвердил поступление средств по счёту. "
-                "Заявка переходит к подготовке документов." + comment_suffix
+                "Заявка передана на проверку площадке." + comment_suffix
             ),
             payload={
                 "status": ApplicationStatus.PAID.value,

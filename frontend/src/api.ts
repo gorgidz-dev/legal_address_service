@@ -394,6 +394,8 @@ export const api = {
     request<Payment | null>(`/payments/by-application/${applicationId}`),
 
   // --- Документы платежа (счёт / платёжка) ---
+  generateInvoice: (paymentId: string) =>
+    request<PaymentAttachment>(`/payments/${paymentId}/invoice`, { method: "POST" }),
   listPaymentAttachments: (paymentId: string) =>
     request<PaymentAttachment[]>(`/payments/${paymentId}/attachments`),
   uploadPaymentAttachment: (

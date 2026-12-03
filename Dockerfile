@@ -14,6 +14,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # Системные пакеты: libpq-dev для asyncpg/psycopg сборки не нужны (asyncpg ставится колесом),
 # но Pillow требует libjpeg/zlib. Минимум.
 RUN apt-get update && apt-get install -y --no-install-recommends \
+        fonts-dejavu-core \
         libjpeg62-turbo \
         zlib1g \
         ca-certificates \
