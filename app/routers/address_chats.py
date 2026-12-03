@@ -255,7 +255,7 @@ async def _attachment_reads(
 @dataclass(frozen=True)
 class _Connection:
     user_id: UUID
-    staff: bool
+    session_hash: str
     ws: WebSocket
 
 
@@ -272,10 +272,10 @@ class ChatHub:
         self._connections: dict[UUID, list[_Connection]] = {}
         self._lock = asyncio.Lock()
 
-    async def join(self, chat_id: UUID, user_id: UUID, ws: WebSocket, *, staff: bool) -> None:
+    async def join(self, chat_id: UUID, user_id: UUID, ws: WebSocket, *, session_hash: str) -> None:
         async with self._lock:
             self._connections.setdefault(chat_id, []).append(
-                _Connection(user_id=user_id, staff=staff, ws=ws)
+                _Connection(user_id=user_id, session_hash=session_hash, ws=ws)
             )
 
     async def leave(self, chat_id: UUID, user_id: UUID, ws: WebSocket) -> None:
@@ -292,7 +292,7 @@ class ChatHub:
             return {c.user_id for c in self._connections.get(chat_id, [])}
 
     async def broadcast(
-        self, chat_id: UUID, *, for_staff: dict, for_others: dict
+        self, chat: AddressChat, address: Address, *, for_staff: dict, for_others: dict
     ) -> None:
         """Две версии одного события.
 
@@ -300,13 +300,19 @@ class ChatHub:
         ответил, клиенту и собственнику — «Площадка». Одна общая рассылка либо
         раскрыла бы имя оператора всем, либо скрыла бы его от своих.
         """
+        chat_id = chat.id
         staff_msg = json.dumps(for_staff, default=str)
         others_msg = json.dumps(for_others, default=str)
         async with self._lock:
             bucket = list(self._connections.get(chat_id, []))
         for connection in bucket:
             try:
-                await connection.ws.send_text(staff_msg if connection.staff else others_msg)
+                viewer = await _ws_resolve_user(connection.session_hash)
+                if viewer is None or not is_participant(viewer, chat, address):
+                    await connection.ws.close(code=4403)
+                    await self.leave(chat_id, connection.user_id, connection.ws)
+                    continue
+                await connection.ws.send_text(staff_msg if is_staff(viewer) else others_msg)
             except Exception:  # noqa: BLE001
                 # клиент мог отвалиться — оставим cleanup на disconnect handler
                 logger.debug("ws send failed for chat=%s", chat_id, exc_info=True)
@@ -421,7 +427,7 @@ async def _publish(
         attachments=attachments,
     )
     await hub.broadcast(
-        chat.id,
+        chat, address,
         for_staff={"type": "message", "payload": json.loads(staff_view.model_dump_json())},
         for_others={"type": "message", "payload": json.loads(outsider_view.model_dump_json())},
     )
@@ -467,6 +473,7 @@ async def open_chat_for_address(
         await db.execute(
             select(Address)
             .options(selectinload(Address.provider))
+            .with_for_update()  # Сериализуем первое открытие ветки по адресу.
             .where(Address.id == address_id)
         )
     ).scalar_one_or_none()
@@ -523,6 +530,7 @@ async def open_chat_for_application(
         await db.execute(
             select(Address)
             .options(selectinload(Address.provider))
+            .with_for_update()  # Сериализуем первое открытие ветки по адресу.
             .where(Address.id == application.address_id)
         )
     ).scalar_one_or_none()
@@ -766,8 +774,8 @@ async def download_chat_attachment(
 # ============================== WebSocket ==============================
 
 
-async def _ws_resolve_user(token: str) -> Optional[User]:
-    if not token:
+async def _ws_resolve_user(session_hash: str) -> Optional[User]:
+    if not session_hash:
         return None
     now = utcnow()
     async with AsyncSessionLocal() as db:
@@ -776,7 +784,7 @@ async def _ws_resolve_user(token: str) -> Optional[User]:
                 select(UserSession, User)
                 .join(User, User.id == UserSession.user_id)
                 .where(
-                    UserSession.token_hash == hash_token(token),
+                    UserSession.token_hash == session_hash,
                     UserSession.revoked_at.is_(None),
                     UserSession.expires_at > now,
                     User.is_active.is_(True),
@@ -801,7 +809,8 @@ async def chat_websocket(
     from app.config import settings as _settings
 
     cookie_token = websocket.cookies.get(_settings.session_cookie_name)
-    user = await _ws_resolve_user(cookie_token or "")
+    session_hash = hash_token(cookie_token) if cookie_token else ""
+    user = await _ws_resolve_user(session_hash)
     if user is None:
         await websocket.close(code=4401)  # custom: unauthorized
         return
@@ -819,7 +828,7 @@ async def chat_websocket(
             return
 
     await websocket.accept()
-    await hub.join(chat_id, user.id, websocket, staff=is_staff(user))
+    await hub.join(chat_id, user.id, websocket, session_hash=session_hash)
     try:
         while True:
             # Клиентский пинг или сообщение. Мы рассылаем через REST POST, поэтому

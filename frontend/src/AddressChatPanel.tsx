@@ -49,62 +49,72 @@ export function AddressChatPanel({ chat, currentUser, onClose, onRead }: Props) 
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [wsState, setWsState] = useState<"connecting" | "open" | "closed">("connecting");
-  const wsRef = useRef<WebSocket | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const listEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let alive = true;
+    let timer: ReturnType<typeof setTimeout>;
+    let ws: WebSocket;
     setLoading(true);
-    api
-      .getChatMessages(chat.id)
-      .then((items) => {
+    setMessages([]);
+    setError(null);
+    async function sync() {
+      try {
+        const history = await api.getChatMessages(chat.id);
         if (!alive) return;
-        setMessages(items);
-        // Отметку ставим после того, как история действительно показана:
-        // погасить счётчик у ветки, которая не открылась, значит потерять её.
-        api
-          .markChatRead(chat.id)
-          .then(() => onRead?.(chat.id))
-          .catch(() => {
-            /* не критично: счётчик догорит при следующем открытии */
-          });
-      })
-      .catch((err: Error) => {
-        if (alive) setError(err.message);
-      })
-      .finally(() => {
+        setMessages(prev => {
+          const merged = new Map(prev.map(message => [message.id, message]));
+          for (const message of history) merged.set(message.id, message);
+          return [...merged.values()].sort((a, b) => a.created_at.localeCompare(b.created_at));
+        });
+        await api.markChatRead(chat.id);
+        if (alive) onRead?.(chat.id);
+      } catch (err) {
+        if (alive) setError((err as Error).message);
+      } finally {
         if (alive) setLoading(false);
-      });
+      }
+    }
+    function connect() {
+      ws = new WebSocket(wsUrlForChat(chat.id));
+      setWsState("connecting");
+      ws.onopen = () => {
+        setWsState("open");
+        void sync();
+      };
+      ws.onclose = event => {
+        if (!alive) return;
+        setWsState("closed");
+        if ([4401, 4403, 4404].includes(event.code)) {
+          alive = false;
+          setLoading(false);
+          setMessages([]);
+          setError("Доступ к переписке закрыт");
+        } else {
+          timer = setTimeout(connect, 2000);
+        }
+      };
+      ws.onmessage = (event) => {
+        if (!alive) return;
+        try {
+          const parsed = JSON.parse(event.data);
+          if (parsed.type === "message" && parsed.payload) {
+            setMessages((prev) => {
+              if (prev.some((m) => m.id === parsed.payload.id)) return prev;
+              return [...prev, parsed.payload as AddressChatMessage];
+            });
+          }
+        } catch {
+          // ignore
+        }
+      };
+    }
+    void sync();
+    connect();
     return () => {
       alive = false;
-    };
-    // onRead намеренно не в зависимостях: родитель пересоздаёт колбэк на
-    // каждый рендер, и история перезапрашивалась бы бесконечно.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chat.id]);
-
-  useEffect(() => {
-    const ws = new WebSocket(wsUrlForChat(chat.id));
-    wsRef.current = ws;
-    setWsState("connecting");
-    ws.onopen = () => setWsState("open");
-    ws.onclose = () => setWsState("closed");
-    ws.onerror = () => setWsState("closed");
-    ws.onmessage = (event) => {
-      try {
-        const parsed = JSON.parse(event.data);
-        if (parsed.type === "message" && parsed.payload) {
-          setMessages((prev) => {
-            if (prev.some((m) => m.id === parsed.payload.id)) return prev;
-            return [...prev, parsed.payload as AddressChatMessage];
-          });
-        }
-      } catch {
-        // ignore
-      }
-    };
-    return () => {
+      clearTimeout(timer);
       ws.close();
     };
   }, [chat.id]);

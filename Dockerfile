@@ -38,4 +38,4 @@ USER appuser
 EXPOSE 8000
 
 # 2 воркера хватает на 100-300 DAU. Меняй через docker compose command.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2", "--proxy-headers", "--forwarded-allow-ips", "*"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--proxy-headers", "--forwarded-allow-ips", "*"]
