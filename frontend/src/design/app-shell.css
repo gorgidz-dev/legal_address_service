@@ -854,3 +854,11 @@ h1 {
   color: var(--ds-danger-fg);
   font-size: 12px;
 }
+
+.owner-request-modal { width: min(620px, 100%); min-width: 0; }
+.owner-request-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.owner-request-fields .field { min-width: 0; }
+@media (max-width: 600px) {
+  .owner-request-fields { grid-template-columns: 1fr; }
+  .owner-request-modal .actions button { width: 100%; }
+}

@@ -1,3 +1,4 @@
+import { OPERATOR } from "./sections/operator";
 import {
   AlertTriangle,
   ArrowUp,
@@ -17,7 +18,6 @@ import {
   Search,
   Send,
   ShieldCheck,
-  Sparkles,
   X,
 } from "lucide-react";
 import { motion, useReducedMotion, type Variants } from "framer-motion";
@@ -952,6 +952,7 @@ export default function PublicCatalog({
     try {
       await api.createProviderConnectionRequest(payload);
       setOwnerForm(initialOwnerRequestForm);
+      setOwnerConsent(false);
       setOwnerSuccess(true);
     } catch (err) {
       setOwnerError((err as Error).message);
@@ -1317,14 +1318,9 @@ export default function PublicCatalog({
             <h3>Не удалось загрузить каталог</h3>
             <p>Что-то пошло не так на нашей стороне. Попробуйте обновить страницу через минуту — если ошибка повторится, напишите нам.</p>
             <div className="ds-emptystate__actions">
-              <button
-                className="ds-btn ds-btn--secondary ds-btn--md"
-                type="button"
-                onClick={() => setOwnerOpen(true)}
-              >
-                <Mail size={14} />
-                Связаться с поддержкой
-              </button>
+              <a className="ds-btn ds-btn--secondary ds-btn--md" href={`mailto:${OPERATOR.email}`}>
+                <Mail size={14} /> Связаться с поддержкой
+              </a>
               <button
                 className="ds-btn ds-btn--primary ds-btn--md"
                 type="button"
@@ -1724,7 +1720,7 @@ export default function PublicCatalog({
       </div>
 
       <HomeSteps />
-      <HomeForOwners onCTAClick={() => setOwnerOpen(true)} />
+      <HomeForOwners onCTAClick={() => { setOwnerSuccess(false); setOwnerError(null); setOwnerOpen(true); }} />
       <HomeCases />
       <HomeFAQ />
       <HomeAbout onOpenLegal={onOpenLegal} />
@@ -2299,113 +2295,114 @@ export default function PublicCatalog({
 
       {ownerOpen && (
         <div className="modal-backdrop" onClick={() => setOwnerOpen(false)}>
-          <form className="modal-panel public-application-modal" onSubmit={submitOwnerRequest} onClick={(e) => e.stopPropagation()}>
+          <form role="dialog" aria-modal="true" aria-labelledby="owner-request-title" className="modal-panel owner-request-modal" onSubmit={submitOwnerRequest} onClick={(e) => e.stopPropagation()}>
             <header>
               <div>
                 <span className="eyebrow">Для собственников</span>
-                <h2>Подключить адреса в каталог</h2>
+                <h2 id="owner-request-title">{ownerSuccess ? "Заявка отправлена" : "Подключить адреса в каталог"}</h2>
               </div>
               <button className="text-action" onClick={() => setOwnerOpen(false)} type="button">
                 <X size={16} /> Закрыть
               </button>
             </header>
-            <p style={{ fontSize: 13, color: "var(--ds-slate-500)", marginTop: 0 }}>
-              <Sparkles size={14} style={{ verticalAlign: "-2px" }} /> Расскажите о компании и адресах — мы свяжемся в течение рабочего дня и пришлём приглашение в админку.
-            </p>
-
-            <label className="field">
-              <span>Компания</span>
-              <input
-                value={ownerForm.company_name}
-                onChange={(event) => setOwnerForm({ ...ownerForm, company_name: event.target.value })}
-                required
-              />
-            </label>
-            <label className="field">
-              <span>Контактное лицо</span>
-              <input
-                value={ownerForm.contact_name}
-                onChange={(event) => setOwnerForm({ ...ownerForm, contact_name: event.target.value })}
-                required
-              />
-            </label>
-            <div className="client-application-grid">
-              <label className="field">
-                <span>E-mail</span>
-                <input
-                  type="email"
-                  value={ownerForm.contact_email}
-                  onChange={(event) => setOwnerForm({ ...ownerForm, contact_email: event.target.value })}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Телефон</span>
-                <PhoneInput
-                  value={ownerForm.contact_phone}
-                  onChange={(value) => setOwnerForm({ ...ownerForm, contact_phone: value })}
-                />
-              </label>
-              <label className="field">
-                <span>Город</span>
-                <input
-                  value={ownerForm.city}
-                  onChange={(event) => setOwnerForm({ ...ownerForm, city: event.target.value })}
-                />
-              </label>
-              <label className="field">
-                <span>Адресов</span>
-                <input
-                  type="number"
-                  min={0}
-                  value={ownerForm.address_count}
-                  onChange={(event) => setOwnerForm({ ...ownerForm, address_count: event.target.value })}
-                />
-              </label>
-            </div>
-            <label className="field">
-              <span>Комментарий</span>
-              <textarea
-                value={ownerForm.comment}
-                onChange={(event) => setOwnerForm({ ...ownerForm, comment: event.target.value })}
-                rows={4}
-              />
-            </label>
-
-            {ownerError ? <div className="inline-error compact-error">{ownerError}</div> : null}
             {ownerSuccess ? (
-              <div className="success-note">
-                <CheckCircle2 size={16} />
-                Заявка отправлена. Проверьте почту — мы напишем в течение рабочего дня.
-              </div>
-            ) : null}
+              <p role="status">Администратор получил заявку на рассмотрение. Для связи он использует указанные вами контакты.</p>
+            ) : (
+              <>
+                <p>Укажите данные собственника и контакт для связи. Обязательные поля отмечены звёздочкой.</p>
+                <div className="owner-request-fields">
+                <label className="field">
+                  <span>Организация или ИП *</span>
+                  <input
+                    minLength={2} maxLength={300}
+                    value={ownerForm.company_name}
+                    onChange={(event) => setOwnerForm({ ...ownerForm, company_name: event.target.value })}
+                    required
+                  />
+                </label>
+                <label className="field">
+                  <span>Контактное лицо *</span>
+                  <input
+                    value={ownerForm.contact_name}
+                    onChange={(event) => setOwnerForm({ ...ownerForm, contact_name: event.target.value })}
+                    required
+                  />
+                </label>
 
-            <label className="ds-consent">
-              <input
-                type="checkbox"
-                checked={ownerConsent}
-                onChange={(event) => setOwnerConsent(event.target.checked)}
-                required
-              />
-              <span>
-                Я даю{" "}
-                <a href="/legal/consent" onClick={(e) => openLegalLink(e, "consent")}>
-                  согласие на обработку персональных данных
-                </a>
-                .
-              </span>
-            </label>
+                  <label className="field">
+                    <span>E-mail *</span>
+                    <input
+                      type="email"
+                      value={ownerForm.contact_email}
+                      onChange={(event) => setOwnerForm({ ...ownerForm, contact_email: event.target.value })}
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Телефон</span>
+                    <PhoneInput
+                      value={ownerForm.contact_phone}
+                      onChange={(value) => setOwnerForm({ ...ownerForm, contact_phone: value })}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Город</span>
+                    <input
+                      maxLength={120}
+                      value={ownerForm.city}
+                      onChange={(event) => setOwnerForm({ ...ownerForm, city: event.target.value })}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Количество адресов</span>
+                    <input
+                      type="number"
+                      max={10000}
+                      min={0}
+                      value={ownerForm.address_count}
+                      onChange={(event) => setOwnerForm({ ...ownerForm, address_count: event.target.value })}
+                    />
+                  </label>
+                </div>
+                <label className="field">
+                  <span>Комментарий</span>
+                  <textarea
+                    value={ownerForm.comment}
+                    onChange={(event) => setOwnerForm({ ...ownerForm, comment: event.target.value })}
+                    rows={2}
+                    maxLength={2000}
+                  />
+                </label>
 
-            <div className="actions">
-              <button
-                className="ds-btn ds-btn--primary ds-btn--lg"
-                disabled={ownerBusy || !ownerConsent}
-                type="submit"
-              >
-                {ownerBusy ? <Loader2 className="spin" size={16} /> : <Send size={16} />}
-                Отправить заявку
-              </button>
-            </div>
+                {ownerError ? <div className="inline-error compact-error">{ownerError}</div> : null}
+                <label className="ds-consent">
+                  <input
+                    type="checkbox"
+                    checked={ownerConsent}
+                    onChange={(event) => setOwnerConsent(event.target.checked)}
+                    required
+                  />
+                  <span>
+                    Я даю{" "}
+                    <a href="/legal/consent" onClick={(e) => openLegalLink(e, "consent")}>
+                      согласие на обработку персональных данных
+                    </a>
+                    .
+                  </span>
+                </label>
+
+                <div className="actions">
+                  <button
+                    className="ds-btn ds-btn--primary ds-btn--lg"
+                    disabled={ownerBusy || !ownerConsent}
+                    type="submit"
+                  >
+                    {ownerBusy ? <Loader2 className="spin" size={16} /> : <Send size={16} />}
+                    Отправить заявку
+                  </button>
+                </div>
+              </>
+            )}
           </form>
         </div>
       )}
