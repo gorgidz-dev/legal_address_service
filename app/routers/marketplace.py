@@ -567,7 +567,12 @@ async def create_provider_request(
         status=OwnerConnectionRequestStatus.NEW.value,
     )
     admin_emails = (await db.scalars(
-        select(User.email).where(User.role == UserRole.ADMIN.value, User.is_active.is_(True))
+        select(User.email).where(
+            User.role == UserRole.ADMIN.value,
+            User.is_active.is_(True),
+            # Эти два логина используются только для демонстрационного входа.
+            User.email.not_in(("admin@uradres-demo.ru", "admin2@uradres.net")),
+        )
     )).all()
     db.add(new_request)
     await record_attempt(db, "provider_request", keys, succeeded=True)
