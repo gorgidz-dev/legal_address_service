@@ -34,6 +34,8 @@ class User(UUIDPKMixin, TimestampMixin, Base):
     # Подтверждение адреса. NULL — не подтверждён: аккаунт заведён публичной
     # формой на произвольный e-mail. Приглашённые считаются подтверждёнными:
     # ссылка приходила на их же адрес.
+    verified_phone: Mapped[Optional[str]] = mapped_column(Text)
+    phone_verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     email_verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     email_verification_token_hash: Mapped[Optional[str]] = mapped_column(Text)
     email_verification_sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))

@@ -358,6 +358,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload)
     }),
+  requestRegistrationSms: (phone: string) =>
+    request<{ challenge: string }>("/marketplace/registration-sms", {
+      method: "POST", body: JSON.stringify({ phone })
+    }),
   createPublicApplication: (payload: PublicClientApplicationCreate) =>
     request<PublicClientApplicationResult>("/marketplace/applications", {
       method: "POST",

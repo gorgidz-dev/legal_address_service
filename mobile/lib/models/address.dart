@@ -44,6 +44,7 @@ class PublicAddress {
     required this.services,
     required this.ratingAvg,
     required this.ratingCount,
+    this.registrationSmsRequired = false,
   });
 
   final String id;
@@ -61,6 +62,7 @@ class PublicAddress {
   final List<AddressService> services;
   final double? ratingAvg;
   final int ratingCount;
+  final bool registrationSmsRequired;
 
   String priceFor(int termMonths) => termMonths == 6 ? price6m : price11m;
 
@@ -100,6 +102,7 @@ class PublicAddress {
             AddressService.fromJson(service as Map<String, dynamic>),
         ],
         ratingAvg: (json['rating_avg'] as num?)?.toDouble(),
+        registrationSmsRequired: json['registration_sms_required'] == true,
         ratingCount: json['rating_count'] as int? ?? 0,
       );
 }

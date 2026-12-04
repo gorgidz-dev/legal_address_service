@@ -37,6 +37,39 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
   final _password = TextEditingController();
   final _inn = TextEditingController();
 
+  final _smsCode = TextEditingController();
+  String? _challenge;
+  String? _sentPhone;
+  bool _sending = false;
+
+  List<TextEditingController> get _fields =>
+      [_company, _contact, _phone, _email, _password, _inn, _smsCode];
+
+  @override
+  void initState() {
+    super.initState();
+    for (final field in _fields) {
+      field.addListener(_refresh);
+    }
+  }
+
+  void _refresh() => setState(() {});
+
+  Future<void> _requestSms() async {
+    final phone = _phone.text.trim();
+    setState(() { _sending = true; _error = null; });
+    try {
+      final challenge = await widget.catalog.requestSms(phone);
+      if (!mounted) return;
+      _smsCode.clear();
+      setState(() { _sentPhone = phone; _challenge = challenge; });
+    } catch (error) {
+      if (mounted) setState(() => _error = apiErrorMessage(error));
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
   int _termMonths = 11;
   bool _isAddressChange = false;
   bool _withMail = false;
@@ -46,7 +79,7 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
 
   @override
   void dispose() {
-    for (final controller in [_company, _contact, _phone, _email, _password, _inn]) {
+    for (final controller in _fields) {
       controller.dispose();
     }
     super.dispose();
@@ -66,6 +99,8 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
         contactName: _contact.text.trim(),
         contactEmail: _email.text.trim(),
         contactPhone: _phone.text.trim(),
+        smsCode: _smsCode.text,
+        smsChallenge: _challenge,
         password: _password.text,
         termMonths: _termMonths,
         hasCorrespondence: _withMail,
@@ -93,7 +128,9 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
   }
 
   bool get _canSubmit =>
-      !_busy &&
+      !_busy && !_sending &&
+      (!widget.address.registrationSmsRequired ||
+          (_sentPhone == _phone.text.trim() && RegExp(r'^[0-9]{6}$').hasMatch(_smsCode.text))) &&
       _consent &&
       _contact.text.trim().isNotEmpty &&
       _email.text.trim().isNotEmpty &&
@@ -186,6 +223,15 @@ class _ApplicationScreenState extends State<ApplicationScreen> {
             keyboardType: TextInputType.phone,
           ),
           const SizedBox(height: 16),
+          if (address.registrationSmsRequired) ...[
+            TextButton(
+              onPressed: _sending || _busy || _phone.text.trim().isEmpty ? null : _requestSms,
+              child: Text(_challenge == null ? 'Получить код по СМС' : 'Запросить код повторно'),
+            ),
+            if (_sentPhone == _phone.text.trim())
+              DsTextField(label: 'Код из СМС · действует 5 минут', controller: _smsCode,
+                  keyboardType: TextInputType.number),
+          ],
           DsTextField(
             label: 'E-mail',
             controller: _email,

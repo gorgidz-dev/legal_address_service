@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     dadata_circuit_failure_threshold: int = 3
     dadata_circuit_recovery_seconds: float = 30.0
 
+    registration_sms_enabled: bool = False
+    registration_sms_daily_limit: int = Field(default=100, gt=0)
+    sms_ru_api_id: str = ""
+    sms_ru_sender: str = ""
+
     # SMTP для исходящих писем (уведомления о модерации, чат и т.п.).
     # Пустой SMTP_HOST → письма пишутся в лог (стаб), реально не отправляются.
     # smtp_use_ssl=true → неявный SSL (порт 465); иначе STARTTLS (порт 587).

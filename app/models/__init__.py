@@ -30,6 +30,7 @@ from app.models.provider import Provider
 from app.models.provider_connection_request import ProviderConnectionRequest
 from app.models.push_subscription import PushSubscription
 from app.models.stored_file import StoredFile
+from app.models.registration_sms import RegistrationSms
 from app.models.user import User
 from app.models.user_notification import UserNotification
 from app.models.user_session import UserSession
@@ -64,6 +65,7 @@ __all__ = [
     "Provider",
     "ProviderConnectionRequest",
     "PushSubscription",
+    "RegistrationSms",
     "StoredFile",
     "User",
     "UserNotification",

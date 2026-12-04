@@ -158,7 +158,7 @@ def _is_public_path(path: str, method: str) -> bool:
         return True
     if path == f"{API_PREFIX}/marketplace/provider-requests" and method == "POST":
         return True
-    if path == f"{API_PREFIX}/marketplace/applications" and method == "POST":
+    if path in {f"{API_PREFIX}/marketplace/applications", f"{API_PREFIX}/marketplace/registration-sms"} and method == "POST":
         return True
     # Сами фото отдаются роутером: approved -> публично, остальные -> auth-check внутри.
     if (

@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.contacts import ContactName, Email, OptionalPhone
+from app.contacts import ContactName, Email, OptionalPhone, Phone
 from app.enums import (
     ApplicationEventKind,
     ApplicationType,
@@ -77,7 +77,13 @@ class ProviderConnectionRequestApproveResult(BaseModel):
     invitation_expires_at: datetime
 
 
+class RegistrationSmsRequest(BaseModel):
+    phone: Phone
+
+
 class _PublicClientApplicationCreateBase(BaseModel):
+    sms_challenge: UUID | None = None
+    sms_code: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
     address_id: UUID
     contact_name: ContactName
     contact_email: Email
@@ -147,6 +153,7 @@ class PublicAddressServiceRead(BaseModel):
 
 
 class PublicAddressRead(BaseModel):
+    registration_sms_required: bool = False
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID

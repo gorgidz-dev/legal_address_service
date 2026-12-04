@@ -469,6 +469,24 @@ export default function PublicCatalog({
 
   const [selectedAddress, setSelectedAddress] = useState<PublicAddress | null>(null);
   const [applicationForm, setApplicationForm] = useState<ClientApplicationForm>(initialClientApplicationForm);
+  const [sms, setSms] = useState<{phone: string; challenge: string} | null>(null);
+  const [smsCode, setSmsCode] = useState("");
+  const [smsBusy, setSmsBusy] = useState(false);
+  async function requestCode() {
+    const phone = applicationForm.contact_phone;
+    setSmsBusy(true);
+    setApplicationError(null);
+    try {
+      const { challenge } = await api.requestRegistrationSms(phone);
+      setSms({ phone, challenge });
+      setSmsCode("");
+    } catch (err) {
+      setApplicationError((err as Error).message);
+    } finally {
+      setSmsBusy(false);
+    }
+  }
+
   const [applicationBusy, setApplicationBusy] = useState(false);
   const [applicationError, setApplicationError] = useState<string | null>(null);
 
@@ -962,6 +980,8 @@ export default function PublicCatalog({
 
   function openApplicationForm(address: PublicAddress) {
     const options = getCardOption(address.id);
+    setSms(null);
+    setSmsCode("");
     setSelectedAddress(address);
     setApplicationError(null);
     setApplicationForm({
@@ -981,6 +1001,8 @@ export default function PublicCatalog({
       contact_name: applicationForm.contact_name.trim(),
       contact_email: applicationForm.contact_email.trim(),
       contact_phone: normalizeOptional(applicationForm.contact_phone),
+      sms_challenge: sms?.challenge,
+      sms_code: smsCode || undefined,
       password: applicationForm.password,
       term_months: applicationForm.term_months,
       has_correspondence_service: applicationForm.has_correspondence_service,
@@ -1820,19 +1842,33 @@ export default function PublicCatalog({
                 />
               </label>
               <label className="field">
+                <span>Телефон</span>
+                <PhoneInput
+                  required={selectedAddress.registration_sms_required}
+                  value={applicationForm.contact_phone}
+                  onChange={(value) => setApplicationForm({ ...applicationForm, contact_phone: value })}
+                />
+              </label>
+              {selectedAddress.registration_sms_required && <>
+                <button className="ds-btn ds-btn--secondary ds-btn--md" type="button"
+                  disabled={smsBusy || !applicationForm.contact_phone}
+                  onClick={requestCode}>
+                  {smsBusy ? "Отправляем…" : sms?.phone === applicationForm.contact_phone ? "Запросить код повторно" : "Получить код по СМС"}
+                </button>
+                {sms?.phone === applicationForm.contact_phone && <label className="field">
+                  <span>Код из СМС · действует 5 минут</span>
+                  <input inputMode="numeric" autoComplete="one-time-code" required
+                    maxLength={6} pattern="[0-9]{6}" value={smsCode}
+                    onChange={event => setSmsCode(event.target.value.replace(/[^0-9]/g, ""))} />
+                </label>}
+              </>}
+              <label className="field">
                 <span>E-mail для аккаунта</span>
                 <input
                   inputMode="email"
                   value={applicationForm.contact_email}
                   onChange={(event) => setApplicationForm({ ...applicationForm, contact_email: event.target.value })}
                   required
-                />
-              </label>
-              <label className="field">
-                <span>Телефон</span>
-                <PhoneInput
-                  value={applicationForm.contact_phone}
-                  onChange={(value) => setApplicationForm({ ...applicationForm, contact_phone: value })}
                 />
               </label>
               <label className="field">
@@ -1905,7 +1941,7 @@ export default function PublicCatalog({
             <div className="actions">
               <button
                 className="ds-btn ds-btn--primary ds-btn--lg"
-                disabled={applicationBusy || !applicationConsent}
+                disabled={applicationBusy || !applicationConsent || (selectedAddress.registration_sms_required && (smsBusy || sms?.phone !== applicationForm.contact_phone || smsCode.length !== 6))}
                 type="submit"
               >
                 {applicationBusy ? <Loader2 className="spin" size={16} /> : <FileText size={16} />}

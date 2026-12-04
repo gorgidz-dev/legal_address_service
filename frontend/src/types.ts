@@ -373,6 +373,7 @@ export interface PublicAddressService {
 }
 
 export interface PublicAddress {
+  registration_sms_required?: boolean;
   id: string;
   provider_id: string;
   provider_name: string;
@@ -561,7 +562,9 @@ export interface ProviderConnectionRequestApproveResult {
   invitation_expires_at: string;
 }
 
-export type PublicClientApplicationCreate =
+type ApplicationSms = { sms_code?: string; sms_challenge?: string };
+
+export type PublicClientApplicationCreate = ApplicationSms & (
   | {
       type: "initial_registration";
       address_id: string;
@@ -587,7 +590,7 @@ export type PublicClientApplicationCreate =
       has_correspondence_service: boolean;
       contract_city?: string | null;
       payer_type?: PaymentPayerType;
-    };
+    });
 
 export interface PublicClientApplicationResult {
   user: CurrentUser;

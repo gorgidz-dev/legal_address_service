@@ -39,6 +39,13 @@ class CatalogRepository {
     return PublicAddress.fromJson(response.data ?? const {});
   }
 
+  Future<String> requestSms(String phone) async {
+    final response = await _api.dio.post<Map<String, dynamic>>(
+      '/marketplace/registration-sms', data: {'phone': phone},
+    );
+    return response.data!['challenge'] as String;
+  }
+
   /// Публичная заявка. Бэк создаёт аккаунт клиента этим же действием,
   /// поэтому пароль обязателен; занятый e-mail — 409.
   Future<void> createApplication({
@@ -47,6 +54,8 @@ class CatalogRepository {
     required String contactName,
     required String contactEmail,
     String? contactPhone,
+    String? smsCode,
+    String? smsChallenge,
     required String password,
     required int termMonths,
     required bool hasCorrespondence,
@@ -62,6 +71,8 @@ class CatalogRepository {
         'contact_email': contactEmail,
         if (contactPhone != null && contactPhone.isNotEmpty)
           'contact_phone': contactPhone,
+        if (smsChallenge != null) 'sms_challenge': smsChallenge,
+        if (smsChallenge != null) 'sms_code': smsCode,
         'password': password,
         'term_months': termMonths,
         'has_correspondence_service': hasCorrespondence,

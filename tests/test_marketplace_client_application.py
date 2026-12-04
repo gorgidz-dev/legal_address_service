@@ -5,8 +5,10 @@ from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
+from app.config import settings
 from app.database import get_db
 from app.enums import ApplicationStatus, UserRole
 from app.main import _is_public_path, app
@@ -34,7 +36,9 @@ def test_public_client_application_schema_normalizes_email() -> None:
     assert payload.contact_email == "client@example.com"  # full lowercase normalisation
 
 
-def test_public_initial_application_creates_client_user_application_and_session() -> None:
+@pytest.mark.parametrize("sms_required", [False, True])
+def test_public_initial_application_creates_client_user_application_and_session(monkeypatch, sms_required) -> None:
+    monkeypatch.setattr(settings, "registration_sms_enabled", sms_required)
     address_id = uuid4()
     provider_id = uuid4()
     now = datetime.now(timezone.utc)
@@ -123,6 +127,12 @@ def test_public_initial_application_creates_client_user_application_and_session(
         )
     finally:
         app.dependency_overrides.pop(get_db, None)
+
+    if sms_required:
+        assert response.status_code == 422
+        assert "СМС" in response.json()["error"]["message"]
+        assert not fake_db.added
+        return
 
     assert response.status_code == 201
     body = response.json()

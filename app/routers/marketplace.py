@@ -12,7 +12,9 @@ from sqlalchemy import func, literal_column, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import utcnow
 from app.config import settings
+from app.services import registration_sms
 from app.database import get_db
 from app.enums import (
     AddressPhotoModerationStatus,
@@ -48,6 +50,7 @@ from app.schemas.marketplace import (
     PublicClientApplicationCreateInitial,
     PublicClientApplicationResult,
     PublicAddressRead,
+    RegistrationSmsRequest,
 )
 from app.routers.applications import _upsert_client_from_dadata
 from app.schemas.application import ApplicationRead
@@ -110,6 +113,7 @@ def public_address_from_row(
         PublicAddressServiceRead.model_validate(s) for s in (services or []) if s.is_active
     ]
     return PublicAddressRead(
+        registration_sms_required=settings.registration_sms_enabled,
         id=address.id,
         provider_id=address.provider_id,
         provider_name=provider.short_name,
@@ -593,6 +597,15 @@ async def _published_address_bundle(db: AsyncSession, address_id) -> tuple[Addre
     return address, provider
 
 
+@router.post("/registration-sms")
+async def request_registration_sms(
+    payload: RegistrationSmsRequest, request: Request, db: AsyncSession = Depends(get_db),
+) -> dict[str, UUID]:
+    ip = request.client.host if request.client else "unknown"
+    challenge = await registration_sms.issue(db, payload.phone, ip)
+    return {"challenge": challenge}
+
+
 @router.post(
     "/applications",
     response_model=PublicClientApplicationResult,
@@ -617,7 +630,12 @@ async def create_public_client_application(
     if existing.scalar_one_or_none() is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Пользователь с таким e-mail уже существует")
 
+    if settings.registration_sms_enabled:
+        await registration_sms.consume(db, payload.sms_challenge, payload.contact_phone, payload.sms_code)
+
     user = User(
+        verified_phone=payload.contact_phone if settings.registration_sms_enabled else None,
+        phone_verified_at=utcnow() if settings.registration_sms_enabled else None,
         email=email,
         full_name=payload.contact_name,
         password_hash=await hash_password_async(payload.password),
