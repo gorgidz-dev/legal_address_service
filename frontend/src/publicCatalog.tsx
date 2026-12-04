@@ -1,4 +1,3 @@
-import { OPERATOR } from "./sections/operator";
 import {
   AlertTriangle,
   ArrowUp,
@@ -1318,7 +1317,7 @@ export default function PublicCatalog({
             <h3>Не удалось загрузить каталог</h3>
             <p>Что-то пошло не так на нашей стороне. Попробуйте обновить страницу через минуту — если ошибка повторится, напишите нам.</p>
             <div className="ds-emptystate__actions">
-              <a className="ds-btn ds-btn--secondary ds-btn--md" href={`mailto:${OPERATOR.email}`}>
+              <a className="ds-btn ds-btn--secondary ds-btn--md" href="mailto:support@uradres.net">
                 <Mail size={14} /> Связаться с поддержкой
               </a>
               <button

@@ -566,27 +566,18 @@ async def create_provider_request(
         **payload.model_dump(),
         status=OwnerConnectionRequestStatus.NEW.value,
     )
-    admin_emails = (await db.scalars(
-        select(User.email).where(
-            User.role == UserRole.ADMIN.value,
-            User.is_active.is_(True),
-            # Эти два логина используются только для демонстрационного входа.
-            User.email.not_in(("admin@uradres-demo.ru", "admin2@uradres.net")),
-        )
-    )).all()
     db.add(new_request)
     await record_attempt(db, "provider_request", keys, succeeded=True)
     await db.commit()
     await db.refresh(new_request)
     queue_url = settings.public_base_url.rstrip("/") + "/app/provider-requests"
-    for email in admin_emails:
-        background_tasks.add_task(
-            send_email,
-            to=email,
-            subject="uradres.net — новая заявка собственника",
-            body=f"Поступила заявка на подключение адресов: {new_request.company_name}.\n"
-                 f"Откройте очередь «Заявки собственников», чтобы проверить данные: {queue_url}",
-        )
+    background_tasks.add_task(
+        send_email,
+        to="partners@uradres.net",
+        subject="uradres.net — новая заявка собственника",
+        body=f"Поступила заявка на подключение адресов: {new_request.company_name}.\n"
+             f"Откройте очередь «Заявки собственников», чтобы проверить данные: {queue_url}",
+    )
     return new_request
 
 
