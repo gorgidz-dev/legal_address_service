@@ -136,11 +136,12 @@ async def test_confirm_receipt_owner_succeeds():
 
 
 @pytest.mark.asyncio
-async def test_confirm_receipt_non_owner_forbidden():
+@pytest.mark.parametrize("status", [PaymentStatus.AWAITING_USER.value, PaymentStatus.SUCCEEDED.value])
+async def test_confirm_receipt_non_owner_forbidden(status):
     prov = uuid4()
     addr = _address(provider_id=prov)
     app = _application(created_by=uuid4(), address_id=addr.id)
-    pay = _payment(application_id=app.id)
+    pay = _payment(application_id=app.id, status=status)
     # клиент пытается подтвердить — нельзя
     client = SimpleNamespace(id=app.created_by, role=UserRole.CLIENT.value, provider_id=None)
     db = _FakeSession(get_map={

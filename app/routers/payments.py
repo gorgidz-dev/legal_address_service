@@ -752,20 +752,31 @@ async def get_payment(
     return _masked_for(payment, may_see_demo)
 
 
-async def _lock_manual_invoice(db: AsyncSession, payment_id: UUID) -> tuple[Payment, Application]:
+async def _lock_manual_invoice(
+    db: AsyncSession, payment_id: UUID, *, owner: User | None = None
+) -> tuple[Payment, Application]:
     """Все решения по счёту сериализуются в порядке платёж → заявка."""
     payment = await db.get(Payment, payment_id, with_for_update=True, populate_existing=True)
     if payment is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Платёж не найден")
-    if payment.provider != PaymentProvider.MANUAL_INVOICE.value:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Действие доступно только для manual_invoice")
-    if payment.status not in {PaymentStatus.PENDING.value, PaymentStatus.AWAITING_USER.value}:
-        raise HTTPException(status.HTTP_409_CONFLICT, f"Счёт уже обработан, статус {payment.status}")
     application = await db.get(
         Application, payment.application_id, with_for_update=True, populate_existing=True
     )
     if application is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Заявка платежа не найдена")
+    if owner is not None:
+        address = await db.get(Address, application.address_id)
+        if address is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Адрес заявки не найден")
+        if _payment_role(owner, application, address) != "owner":
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "Подтвердить поступление средств может только собственник адреса",
+            )
+    if payment.provider != PaymentProvider.MANUAL_INVOICE.value:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Действие доступно только для manual_invoice")
+    if payment.status not in {PaymentStatus.PENDING.value, PaymentStatus.AWAITING_USER.value}:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Счёт уже обработан, статус {payment.status}")
     if application.status != ApplicationStatus.AWAITING_PAYMENT.value:
         raise HTTPException(status.HTTP_409_CONFLICT, "Заявка уже не ожидает оплаты")
     return payment, application
@@ -1432,15 +1443,7 @@ async def confirm_payment_receipt(
     Это и есть «момент оплаты» в manual_invoice-флоу: payment → succeeded,
     заявка awaiting_payment → paid. Дальше собственник готовит документы.
     """
-    payment, application = await _lock_manual_invoice(db, payment_id)
-    address = await db.get(Address, application.address_id)
-    if address is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Адрес заявки не найден")
-    if _payment_role(user, application, address) != "owner":
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            "Подтвердить поступление средств может только собственник адреса",
-        )
+    payment, application = await _lock_manual_invoice(db, payment_id, owner=user)
     payment.status = PaymentStatus.SUCCEEDED.value
     payment.paid_at = utcnow()
     application.status = ApplicationStatus.PAID.value

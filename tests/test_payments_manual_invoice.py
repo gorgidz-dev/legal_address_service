@@ -115,7 +115,9 @@ async def test_mark_paid_succeeded_path_transitions_application() -> None:
 @pytest.mark.asyncio
 async def test_mark_paid_rejects_cdek_pay_provider() -> None:
     payment = _make_payment(PaymentProvider.CDEK_PAY, PaymentStatus.AWAITING_USER)
-    db = _FakeDB(payment=payment)
+    app = _make_application()
+    payment.application_id = app.id
+    db = _FakeDB(payment=payment, application=app)
 
     with pytest.raises(HTTPException) as exc:
         await mark_payment_paid(
@@ -130,7 +132,9 @@ async def test_mark_paid_rejects_cdek_pay_provider() -> None:
 @pytest.mark.asyncio
 async def test_mark_paid_rejects_already_succeeded() -> None:
     payment = _make_payment(PaymentProvider.MANUAL_INVOICE, PaymentStatus.SUCCEEDED)
-    db = _FakeDB(payment=payment)
+    app = _make_application()
+    payment.application_id = app.id
+    db = _FakeDB(payment=payment, application=app)
 
     with pytest.raises(HTTPException) as exc:
         await mark_payment_paid(
@@ -187,7 +191,9 @@ async def test_reject_marks_failed_with_reason() -> None:
 @pytest.mark.asyncio
 async def test_reject_rejects_cdek_pay_provider() -> None:
     payment = _make_payment(PaymentProvider.CDEK_PAY, PaymentStatus.AWAITING_USER)
-    db = _FakeDB(payment=payment)
+    app = _make_application()
+    payment.application_id = app.id
+    db = _FakeDB(payment=payment, application=app)
 
     with pytest.raises(HTTPException) as exc:
         await reject_manual_payment(
