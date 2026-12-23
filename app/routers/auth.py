@@ -37,6 +37,7 @@ from app.services.email_verification import (
     can_resend,
     confirm_verification,
     issue_verification,
+    send_verification_email,
 )
 from app.services.auth_security import (
     dummy_verify_async,
@@ -268,8 +269,10 @@ async def request_email_verification(
             "Письмо уже отправлено. Повторите через пару минут",
         )
 
-    await issue_verification(db, user)
+    token = await issue_verification(db, user)
     await db.commit()
+    if token:
+        await send_verification_email(user, token)
 
     if not settings.smtp_host:
         # Отправка не настроена: токен создан, но письмо никуда не ушло.

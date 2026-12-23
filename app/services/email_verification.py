@@ -72,12 +72,8 @@ def can_resend(user: User) -> bool:
     return utcnow() - user.email_verification_sent_at >= RESEND_COOLDOWN
 
 
-async def issue_verification(db: AsyncSession, user: User, *, send: bool = True) -> str | None:
-    """Выдаёт новый токен и отправляет письмо. None — уже подтверждён.
-
-    Токен возвращается вызывающему только для тестов и логов разработки; в
-    обычной работе он уходит исключительно письмом.
-    """
+async def issue_verification(db: AsyncSession, user: User) -> str | None:
+    """Сохранить хеш в текущей транзакции. Письмо отправлять только после commit."""
     if user.email_verified_at is not None:
         return None
 
@@ -86,14 +82,12 @@ async def issue_verification(db: AsyncSession, user: User, *, send: bool = True)
     user.email_verification_sent_at = utcnow()
     await db.flush()
 
-    if send:
-        subject, body = _message(user, token)
-        # send_email сам не поднимает исключений: недоступный SMTP не должен
-        # ронять регистрацию — заявка важнее письма, ссылку можно перезапросить.
-        await send_email(to=user.email, subject=subject, body=body)
-        logger.info("email verification sent to user=%s", user.id)
-
     return token
+
+
+async def send_verification_email(user: User, token: str) -> None:
+    subject, body = _message(user, token)
+    await send_email(to=user.email, subject=subject, body=body)
 
 
 class VerificationResult:

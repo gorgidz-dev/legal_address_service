@@ -59,7 +59,7 @@ from app.services.address_photos import photo_to_public_dict
 from app.services.auth_security import hash_password_async
 from app.services.auth_sessions import create_session, extract_request_metadata
 from app.services.email_outbox import send_email
-from app.services.email_verification import issue_verification
+from app.services.email_verification import issue_verification, send_verification_email
 from app.services.user_create import try_persist_user
 from app.services.rate_limit import (
     PROVIDER_REQUEST_RULES,
@@ -615,6 +615,7 @@ async def create_public_client_application(
     payload: PublicClientApplicationCreate,
     request: Request,
     response: Response,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ) -> PublicClientApplicationResult:
     ua, ip = extract_request_metadata(request)
@@ -644,10 +645,8 @@ async def create_public_client_application(
     )
     if not await try_persist_user(db, user):
         raise HTTPException(status.HTTP_409_CONFLICT, "Пользователь с таким e-mail уже существует")
-    # Адрес пока ничем не подтверждён — отправляем ссылку. Вход не блокируем:
-    # заявка и аккаунт создаются одним действием, и запертый сразу после
-    # отправки клиент означал бы потерянную заявку.
-    await issue_verification(db, user)
+    # Заявка и аккаунт сохраняются вместе. До успешного commit ссылка недействительна.
+    token = await issue_verification(db, user)
     await create_session(db=db, user=user, response=response, user_agent=ua, ip_address=ip)
     await record_attempt(db, "public_application", keys, succeeded=True)
 
@@ -736,6 +735,8 @@ async def create_public_client_application(
         raise HTTPException(status.HTTP_409_CONFLICT, "Нарушено ограничение целостности данных") from e
     await db.refresh(user)
     await db.refresh(application)
+    if token:
+        background_tasks.add_task(send_verification_email, user, token)
     return PublicClientApplicationResult(
         user=CurrentUserRead.model_validate(user),
         application=ApplicationRead.model_validate(application),

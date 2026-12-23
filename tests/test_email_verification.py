@@ -61,7 +61,7 @@ async def test_issue_stores_only_hash_of_token() -> None:
     user = _user()
     db = FakeSession(user)
 
-    token = await issue_verification(db, user, send=False)
+    token = await issue_verification(db, user)
 
     assert token
     assert user.email_verification_token_hash == hash_token(token)
@@ -74,7 +74,7 @@ async def test_issue_is_noop_for_verified_user() -> None:
     user = _user(email_verified_at=utcnow())
     db = FakeSession(user)
 
-    assert await issue_verification(db, user, send=False) is None
+    assert await issue_verification(db, user) is None
     assert user.email_verification_token_hash is None
 
 
@@ -82,7 +82,7 @@ async def test_issue_is_noop_for_verified_user() -> None:
 async def test_confirm_marks_verified_and_burns_token() -> None:
     user = _user()
     db = FakeSession(user)
-    token = await issue_verification(db, user, send=False)
+    token = await issue_verification(db, user)
 
     result = await confirm_verification(db, token)
 
@@ -112,7 +112,7 @@ async def test_confirm_rejects_empty_token(token) -> None:
 async def test_expired_link_is_rejected() -> None:
     user = _user()
     db = FakeSession(user)
-    token = await issue_verification(db, user, send=False)
+    token = await issue_verification(db, user)
     # Отматываем момент отправки за границу срока действия.
     user.email_verification_sent_at = utcnow() - TOKEN_TTL - timedelta(minutes=1)
 
@@ -128,7 +128,7 @@ async def test_second_confirm_reports_already_verified() -> None:
     """Человек может открыть ссылку дважды — это не ошибка."""
     user = _user()
     db = FakeSession(user)
-    token = await issue_verification(db, user, send=False)
+    token = await issue_verification(db, user)
     user.email_verified_at = utcnow()
 
     result = await confirm_verification(db, token)

@@ -28,7 +28,10 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
+
+from fastapi import HTTPException
 
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select, update
@@ -201,7 +204,6 @@ async def reminders(at: datetime) -> list[tuple[str, str]]:
 
 
 async def check_invoice_decisions(moving: str) -> None:
-    from fastapi import HTTPException
     from app.routers import payments
 
     async with AsyncSessionLocal() as admin_db, AsyncSessionLocal() as owner_db:
@@ -368,6 +370,26 @@ async def run_checks() -> None:
             )).scalars().all()
         check(client_events and all("payout_id" not in (p or {}) for p in client_events),
               "в событии клиента нет внутренних полей выплаты")
+
+
+        http.cookies.clear()
+        payload = {
+            "type": "address_change", "address_id": str((await load(first)).address_id),
+            "client_inn": INN_ELSEWHERE, "contact_name": "Тестовый Клиент",
+            "contact_email": "new-client@example.com", "contact_phone": "+79000000708",
+            "password": secrets.token_urlsafe(20),
+        }
+        with (patch.object(settings, "registration_sms_enabled", False),
+              patch("app.services.email_verification.send_email", new_callable=AsyncMock) as mail,
+              patch("app.routers.marketplace._upsert_client_from_dadata",
+                    side_effect=HTTPException(502, "Нет связи с ЕГРЮЛ"))):
+            r = await http.post("/api/v1/marketplace/applications", json=payload)
+            check(r.status_code == 502 and not mail.await_count, "при откате регистрации письмо не уходит")
+            payload.pop("client_inn")
+            payload.update(type="initial_registration", planned_client_name="Новая компания")
+            r = await http.post("/api/v1/marketplace/applications", json=payload)
+            check(r.status_code == 201 and mail.await_count == 1,
+                  "успешная повторная заявка отправила одну ссылку")
 
 
 async def main() -> int:
