@@ -85,10 +85,11 @@ class _ChatsScreenState extends State<ChatsScreen> {
     );
   }
 
-  void _openChat(ChatSummary chat) {
-    Navigator.of(context).push(MaterialPageRoute<void>(
+  Future<void> _openChat(ChatSummary chat) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => _ChatThreadScreen(chat: chat, cabinet: widget.cabinet),
     ));
+    if (mounted) await _load();
   }
 }
 

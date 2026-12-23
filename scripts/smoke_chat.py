@@ -284,6 +284,16 @@ async def run_checks() -> None:
 
         print("\n== подпись автора ==")
         login_as("lawyer")
+        # Для юриста метки ещё нет. Две вкладки впервые открывают одну ветку.
+        path = f"/api/v1/chats/{chat_id}"
+        history = (await http.get(path + "/messages")).json()
+        reads = await asyncio.gather(*[
+            http.post(path + "/read", params={"through_id": item["id"]})
+            for item in (history[-1], history[0])
+        ])
+        check(all(r.status_code == 204 for r in reads), "параллельное первое чтение")
+        check((await http.get("/api/v1/chats")).json()[0]["unread_count"] == 0,
+              "при первом чтении сохранена самая поздняя отметка")
         r = await http.post(
             f"/api/v1/chats/{chat_id}/messages", json={"body": "Площадка проверит комплект."}
         )
@@ -369,13 +379,15 @@ async def run_checks() -> None:
             ])
             await db.commit()
         login_as("client")
-        path = f"/api/v1/chats/{chat_id}"
         first = (await http.get(path + "/messages")).json()
         previous = (await http.get(path + "/messages", params={"before_id": first[0]["id"]})).json()
         check(len(first) == 50 and len({m["id"] for m in previous + first}) == 59,
               "все страницы без пропусков и дублей")
         check((await http.get("/api/v1/chats")).json()[0]["unread_count"] == 55,
               "загрузка страниц не сбрасывает счётчик")
+        await http.post(path + "/read", params={"through_id": staff_view[-1]["id"]})
+        check((await http.get("/api/v1/chats")).json()[0]["unread_count"] == 55,
+              "новые сообщения после загрузки истории остались непрочитанными")
         login_as("lawyer")
         responses = await asyncio.gather(*[
             http.post(path + "/read", params={"through_id": item["id"]})

@@ -185,7 +185,7 @@ export function AddressChatPanel({ chat, currentUser, onClose, onRead }: Props) 
   async function send(event: FormEvent) {
     event.preventDefault();
     const body = draft.trim();
-    if ((!body && files.length === 0) || sending) return;
+    if (!canSend) return;
     setSending(true);
     setError(null);
     try {
@@ -212,7 +212,7 @@ export function AddressChatPanel({ chat, currentUser, onClose, onRead }: Props) 
     }
   }
 
-  const canSend = !sending && (draft.trim().length > 0 || files.length > 0);
+  const canSend = !loading && !sending && (draft.trim().length > 0 || files.length > 0);
 
   return (
     <div className="ds-chat-panel">
