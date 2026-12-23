@@ -551,6 +551,11 @@ async def test_reconfirmation_releases_payout_held_by_failed_refund() -> None:
     )
     assert outcome.payout_held and awaiting.status == AWAITING_REGISTRATION
     first_check = application.registration_check
+    with pytest.raises(PayoutError, match="исходный ИНН"):
+        await _confirm(_DB(provider=provider, active=awaiting), application, _payment(),
+                       check=_check(inn="7707083893"), accept=True)
+    assert awaiting.status == AWAITING_REGISTRATION
+    assert application.registration_inn == "7701234567"
 
     db = _DB(provider=provider, active=awaiting)
     outcome = await _confirm_outcome(db, application, _payment())

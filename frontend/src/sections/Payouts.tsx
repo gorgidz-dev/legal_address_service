@@ -453,7 +453,8 @@ export function RegistrationModal({
   const selected = lookup?.candidates.find((candidate) => candidate.inn === selectedInn) || null;
   const mismatched =
     selected !== null && (selected.predates_application || selected.address_matches !== true || (initial && selected.name_matches !== true));
-  const canConfirm = selected !== null && selected.found && (!initial || selected.egrul_status === "ACTIVE") && (!mismatched || manual) && busy === null;
+  const fixedInn = lookup?.expected_inn;
+  const canConfirm = selected !== null && (!fixedInn || selected.inn === fixedInn) && selected.found && (!initial || selected.egrul_status === "ACTIVE") && (!mismatched || manual) && busy === null;
 
   async function confirm() {
     if (!selected) return;
@@ -493,15 +494,21 @@ export function RegistrationModal({
 
   return (
     <ModalShell eyebrow="Регистрация компании" onClose={onClose} title={target.label}>
-      <p className="payout-modal__text">
-        {initial
-          ? "Первичная регистрация: найдите компанию в ЕГРЮЛ по названию и выберите ту, у которой адрес совпадает с заявкой."
-          : "Смена адреса: сверяем компанию из заявки по ИНН — её юрадрес в ЕГРЮЛ должен смениться на адрес заявки."}{" "}
-        После подтверждения собственнику и клиенту уйдут уведомления
-        {initial ? ", а выплата собственнику встанет «к перечислению»." : "."}
-      </p>
+      {initial && fixedInn ? (
+        <p className="payout-modal__text">
+          Регистрация уже подтверждена. Повторно сверяем компанию с ИНН {fixedInn} для выплаты.
+        </p>
+      ) : (
+        <p className="payout-modal__text">
+          {initial
+            ? "Первичная регистрация: найдите компанию в ЕГРЮЛ по названию и выберите ту, у которой адрес совпадает с заявкой."
+            : "Смена адреса: сверяем компанию из заявки по ИНН — её юрадрес в ЕГРЮЛ должен смениться на адрес заявки."}{" "}
+          После подтверждения собственнику и клиенту уйдут уведомления
+          {initial ? ", а выплата собственнику встанет «к перечислению»." : "."}
+        </p>
+      )}
 
-      {initial ? (
+      {initial && !fixedInn ? (
         <form
           className="payout-modal__row"
           onSubmit={(event) => {
@@ -523,7 +530,7 @@ export function RegistrationModal({
         </p>
       ) : null}
 
-      {lookup && initial ? (
+      {lookup && initial && !fixedInn ? (
         lookup.candidates.length ? (
           <ul className="registration-candidates" role="listbox">
             {lookup.candidates.map((candidate) => (

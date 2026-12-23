@@ -491,6 +491,10 @@ async def confirm_registration(
     platform_paid = payment is not None and payment.provider in PLATFORM_COLLECTED
     if not check.found:
         raise PayoutError("Компания с этим ИНН в ЕГРЮЛ не найдена.")
+    # Повтор после снятия блокировки относится к уже подтверждённой компании.
+    # Проверяем сохранённый ИНН под блокировкой, даже после ручной сверки.
+    if already and (not application.registration_inn or check.inn != application.registration_inn):
+        raise PayoutError("Регистрация уже подтверждена. Для выплаты нужен исходный ИНН компании.")
     if required_inn is not None and check.inn != required_inn:
         # Смена адреса: компания известна заранее — подтверждаем только её.
         raise PayoutError(f"По заявке меняет адрес компания с ИНН {required_inn}, а не {check.inn}.")

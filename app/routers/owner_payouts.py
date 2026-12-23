@@ -251,7 +251,7 @@ async def _load_target(db: AsyncSession, application_id: UUID) -> tuple[Applicat
     address = await db.get(Address, application.address_id)
     if address is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Адрес заявки не найден")
-    known_inn = None
+    known_inn = application.registration_inn if application.registration_confirmed_at else None
     if application.type == ApplicationType.ADDRESS_CHANGE.value and application.client_id:
         client = await db.get(Client, application.client_id)
         known_inn = client.inn if client is not None else None

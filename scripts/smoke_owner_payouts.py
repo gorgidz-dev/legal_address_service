@@ -357,6 +357,27 @@ async def run_checks() -> None:
         check(third.commission_percent == Decimal("12.5") and third.payout_kopeks == 2_625_000, "новая оплата — по новому проценту")
         check((await payout_for(apps[0])).commission_percent == Decimal("20"), "старая выплата сохранила свой процент")
 
+        await set_app_status(apps[2], ApplicationStatus.COMPLETED)
+        path = f"/api/v1/payouts/applications/{apps[2]}/registration"
+        async with AsyncSessionLocal() as db:
+            pay = await db.get(Payment, UUID(pays[2]))
+            pay.status = PaymentStatus.REFUND_REQUESTED.value
+            await db.commit()
+        r = await http.post(path + "/confirm", json={"inn": INN_OK})
+        check(r.status_code == 200 and r.json()["payout_held"], "возврат удержал выплату")
+        async with AsyncSessionLocal() as db:
+            pay = await db.get(Payment, UUID(pays[2]))
+            pay.status = PaymentStatus.SUCCEEDED.value
+            await db.commit()
+        r = await http.post(path + "/check", json={})
+        check(r.status_code == 200 and r.json()["expected_inn"] == INN_OK, "повторная сверка по исходному ИНН")
+        r = await http.post(path + "/confirm", json={"inn": INN_ELSEWHERE, "accept_address_mismatch": True})
+        check(r.status_code == 409 and (await payout_for(apps[2])).status == "awaiting_registration",
+              "чужой ИНН не разблокировал выплату даже при ручной сверке")
+        r = await http.post(path + "/confirm", json={"inn": INN_OK})
+        check(r.status_code == 200 and (await payout_for(apps[2])).status == "due",
+              "с исходным ИНН выплата перешла в очередь")
+
         async def extra_payment(application_id: str) -> UUID:
             """Ещё один оплаченный платёж по заявке — чтобы базу проверял только нужный индекс."""
             async with AsyncSessionLocal() as db:
