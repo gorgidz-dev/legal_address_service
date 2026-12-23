@@ -61,7 +61,8 @@ class _FakeDB:
         self.added = []
         self.committed = False
 
-    async def get(self, model, key):
+    async def get(self, model, key, *, with_for_update=False, populate_existing=False):
+        assert with_for_update and populate_existing
         if model is Payment and self._payment is not None and self._payment.id == key:
             return self._payment
         if model is Application and self._application is not None and self._application.id == key:
@@ -147,15 +148,15 @@ async def test_mark_paid_does_not_downgrade_application_outside_awaiting_payment
     payment = _make_payment(PaymentProvider.MANUAL_INVOICE, PaymentStatus.AWAITING_USER, application_id=app.id)
     db = _FakeDB(payment=payment, application=app)
 
-    await mark_payment_paid(
-        payment_id=payment.id,
-        payload=PaymentManualConfirmRequest(),
-        db=db,
-        admin=_admin(),
-    )
-
-    assert payment.status == PaymentStatus.SUCCEEDED.value
-    # Application stays where it was (e.g. admin already moved it).
+    with pytest.raises(HTTPException) as exc:
+        await mark_payment_paid(
+            payment_id=payment.id,
+            payload=PaymentManualConfirmRequest(),
+            db=db,
+            admin=_admin(),
+        )
+    assert exc.value.status_code == 409
+    assert payment.status == PaymentStatus.AWAITING_USER.value
     assert app.status == ApplicationStatus.ADMIN_REVIEW.value
 
 

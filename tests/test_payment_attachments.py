@@ -57,7 +57,7 @@ class _FakeSession:
         self.committed = False
         self.added = []
 
-    async def get(self, model, pk):
+    async def get(self, model, pk, **kwargs):
         return self._get_map.get((model, pk))
 
     async def execute(self, _stmt):

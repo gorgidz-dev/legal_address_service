@@ -752,6 +752,25 @@ async def get_payment(
     return _masked_for(payment, may_see_demo)
 
 
+async def _lock_manual_invoice(db: AsyncSession, payment_id: UUID) -> tuple[Payment, Application]:
+    """Все решения по счёту сериализуются в порядке платёж → заявка."""
+    payment = await db.get(Payment, payment_id, with_for_update=True, populate_existing=True)
+    if payment is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Платёж не найден")
+    if payment.provider != PaymentProvider.MANUAL_INVOICE.value:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Действие доступно только для manual_invoice")
+    if payment.status not in {PaymentStatus.PENDING.value, PaymentStatus.AWAITING_USER.value}:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Счёт уже обработан, статус {payment.status}")
+    application = await db.get(
+        Application, payment.application_id, with_for_update=True, populate_existing=True
+    )
+    if application is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Заявка платежа не найдена")
+    if application.status != ApplicationStatus.AWAITING_PAYMENT.value:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Заявка уже не ожидает оплаты")
+    return payment, application
+
+
 @router.post("/{payment_id}/cancel", response_model=PaymentRead)
 async def cancel_payment(
     payment_id: UUID,
@@ -761,7 +780,9 @@ async def cancel_payment(
     payment = await db.get(Payment, payment_id)
     if payment is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Платёж не найден")
-    if payment.status not in {
+    if payment.provider == PaymentProvider.MANUAL_INVOICE.value:
+        payment, _ = await _lock_manual_invoice(db, payment_id)
+    elif payment.status not in {
         PaymentStatus.PENDING.value,
         PaymentStatus.AWAITING_USER.value,
     }:
@@ -796,48 +817,30 @@ async def mark_payment_paid(
     SBP-платежи (cdek_pay) подтверждаются автоматически через webhook —
     их сюда пропускать нельзя.
     """
-    payment = await db.get(Payment, payment_id)
-    if payment is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Платёж не найден")
-    if payment.provider != PaymentProvider.MANUAL_INVOICE.value:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "mark-paid доступен только для manual_invoice; cdek_pay подтверждается callback'ом",
-        )
-    if payment.status not in {
-        PaymentStatus.PENDING.value,
-        PaymentStatus.AWAITING_USER.value,
-    }:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            f"Подтвердить можно только pending/awaiting_user; статус: {payment.status}",
-        )
-
+    payment, application = await _lock_manual_invoice(db, payment_id)
     payment.status = PaymentStatus.SUCCEEDED.value
     payment.paid_at = utcnow()
 
-    application = await db.get(Application, payment.application_id)
-    if application is not None and application.status == ApplicationStatus.AWAITING_PAYMENT.value:
-        application.status = ApplicationStatus.PAID.value
-        comment_suffix = f" Комментарий: {payload.comment}" if payload.comment else ""
-        await create_application_event(
-            db=db,
-            application_id=application.id,
-            kind=ApplicationEventKind.STATUS_CHANGED,
-            audience=NotificationAudience.CLIENT,
-            title="Оплата подтверждена",
-            message=(
-                "Администратор подтвердил поступление оплаты по счёту. "
-                "Заявка передана на проверку."
-                + comment_suffix
-            ),
-            payload={
-                "status": ApplicationStatus.PAID.value,
-                "payment_id": str(payment.id),
-                "confirmed_by": str(admin.id),
-            },
-            created_by=admin.id,
-        )
+    application.status = ApplicationStatus.PAID.value
+    comment_suffix = f" Комментарий: {payload.comment}" if payload.comment else ""
+    await create_application_event(
+        db=db,
+        application_id=application.id,
+        kind=ApplicationEventKind.STATUS_CHANGED,
+        audience=NotificationAudience.CLIENT,
+        title="Оплата подтверждена",
+        message=(
+            "Администратор подтвердил поступление оплаты по счёту. "
+            "Заявка передана на проверку."
+            + comment_suffix
+        ),
+        payload={
+            "status": ApplicationStatus.PAID.value,
+            "payment_id": str(payment.id),
+            "confirmed_by": str(admin.id),
+        },
+        created_by=admin.id,
+    )
 
     await db.commit()
     await db.refresh(payment)
@@ -852,44 +855,26 @@ async def reject_manual_payment(
     admin: User = Depends(require_admin),
 ) -> Payment:
     """Админ помечает manual_invoice платёж как не оплаченный (failed)."""
-    payment = await db.get(Payment, payment_id)
-    if payment is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Платёж не найден")
-    if payment.provider != PaymentProvider.MANUAL_INVOICE.value:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "reject-payment доступен только для manual_invoice",
-        )
-    if payment.status not in {
-        PaymentStatus.PENDING.value,
-        PaymentStatus.AWAITING_USER.value,
-    }:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            f"Отклонить можно только pending/awaiting_user; статус: {payment.status}",
-        )
-
+    payment, application = await _lock_manual_invoice(db, payment_id)
     payment.status = PaymentStatus.FAILED.value
     payment.last_callback_payload = {
         "rejected_by_admin": str(admin.id),
         "reason": payload.reason,
     }
 
-    application = await db.get(Application, payment.application_id)
-    if application is not None and application.status == ApplicationStatus.AWAITING_PAYMENT.value:
-        await create_application_event(
-            db=db,
-            application_id=application.id,
-            kind=ApplicationEventKind.STATUS_CHANGED,
-            audience=NotificationAudience.CLIENT,
-            title="Оплата не подтверждена",
-            message=(
-                "Администратор не подтвердил оплату по счёту. "
-                f"Причина: {payload.reason}. Свяжитесь с поддержкой."
-            ),
-            payload={"payment_id": str(payment.id), "reason": payload.reason},
-            created_by=admin.id,
-        )
+    await create_application_event(
+        db=db,
+        application_id=application.id,
+        kind=ApplicationEventKind.STATUS_CHANGED,
+        audience=NotificationAudience.CLIENT,
+        title="Оплата не подтверждена",
+        message=(
+            "Администратор не подтвердил оплату по счёту. "
+            f"Причина: {payload.reason}. Свяжитесь с поддержкой."
+        ),
+        payload={"payment_id": str(payment.id), "reason": payload.reason},
+        created_by=admin.id,
+    )
 
     await db.commit()
     await db.refresh(payment)
@@ -1447,48 +1432,37 @@ async def confirm_payment_receipt(
     Это и есть «момент оплаты» в manual_invoice-флоу: payment → succeeded,
     заявка awaiting_payment → paid. Дальше собственник готовит документы.
     """
-    payment, application, address = await _load_payment_ctx(db, payment_id)
-    if payment.provider != PaymentProvider.MANUAL_INVOICE.value:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            "confirm-receipt доступен только для оплаты по счёту (manual_invoice)",
-        )
+    payment, application = await _lock_manual_invoice(db, payment_id)
+    address = await db.get(Address, application.address_id)
+    if address is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Адрес заявки не найден")
     if _payment_role(user, application, address) != "owner":
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             "Подтвердить поступление средств может только собственник адреса",
         )
-    if payment.status not in {
-        PaymentStatus.PENDING.value,
-        PaymentStatus.AWAITING_USER.value,
-    }:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            f"Подтвердить можно только pending/awaiting_user; статус: {payment.status}",
-        )
-
     payment.status = PaymentStatus.SUCCEEDED.value
     payment.paid_at = utcnow()
-    if application.status == ApplicationStatus.AWAITING_PAYMENT.value:
-        application.status = ApplicationStatus.PAID.value
-        comment_suffix = f" Комментарий: {payload.comment}" if payload.comment else ""
-        await create_application_event(
-            db=db,
-            application_id=application.id,
-            kind=ApplicationEventKind.STATUS_CHANGED,
-            audience=NotificationAudience.CLIENT,
-            title="Оплата подтверждена",
-            message=(
-                "Собственник подтвердил поступление средств по счёту. "
-                "Заявка передана на проверку площадке." + comment_suffix
-            ),
-            payload={
-                "status": ApplicationStatus.PAID.value,
-                "payment_id": str(payment.id),
-                "confirmed_by": str(user.id),
-            },
-            created_by=user.id,
-        )
+    application.status = ApplicationStatus.PAID.value
+    comment_suffix = f" Комментарий: {payload.comment}" if payload.comment else ""
+    await create_application_event(
+        db=db,
+        application_id=application.id,
+        kind=ApplicationEventKind.STATUS_CHANGED,
+        audience=NotificationAudience.CLIENT,
+        title="Оплата подтверждена",
+        message=(
+            "Собственник подтвердил поступление средств по счёту. "
+            "Заявка передана на проверку площадке." + comment_suffix
+        ),
+        payload={
+            "status": ApplicationStatus.PAID.value,
+            "payment_id": str(payment.id),
+            "confirmed_by": str(user.id),
+        },
+        created_by=user.id,
+    )
+
     await db.commit()
     await db.refresh(payment)
     return payment

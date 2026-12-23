@@ -163,13 +163,13 @@ async def seed() -> dict:
             return Application(**values)
 
         first = application("initial_registration", ApplicationStatus.DOCUMENTS_PREPARING)
-        moving = application("address_change", ApplicationStatus.READY_FOR_CLIENT)
+        moving = application("address_change", ApplicationStatus.AWAITING_PAYMENT)
         db.add_all([first, moving])
         await db.flush()
-        # Смена адреса оплачена по счёту собственника — денег у площадки нет.
+        # Смена адреса оплачивается по счёту собственника.
         db.add(Payment(
             application_id=moving.id, provider="manual_invoice", payer_type="juridical",
-            status=PaymentStatus.SUCCEEDED.value, amount_kopeks=3_000_000, currency="RUR",
+            status=PaymentStatus.AWAITING_USER.value, amount_kopeks=3_000_000, currency="RUR",
             pay_for="application", initiated_by=users["client"].id,
         ))
         tokens = {}
@@ -200,9 +200,37 @@ async def reminders(at: datetime) -> list[tuple[str, str]]:
         return [(e.audience, e.title) for e in events]
 
 
+async def check_invoice_decisions(moving: str) -> None:
+    from fastapi import HTTPException
+    from app.routers import payments
+
+    async with AsyncSessionLocal() as admin_db, AsyncSessionLocal() as owner_db:
+        admin = await admin_db.scalar(select(User).filter_by(role="admin"))
+        owner = await owner_db.scalar(select(User).filter_by(role="owner"))
+        stale = await admin_db.scalar(select(Payment).filter_by(application_id=UUID(moving)))
+        # Админ открыл счёт до того, как собственник подтвердил поступление.
+        await payments.confirm_payment_receipt(stale.id, payments.PaymentReceiptConfirm(), owner_db, owner)
+        for action, args in [
+            (payments.reject_manual_payment, [payments.PaymentRejectRequest(reason="ошибка")]),
+            (payments.mark_payment_paid, [payments.PaymentManualConfirmRequest()]),
+            (payments.cancel_payment, []),
+        ]:
+            try:
+                await action(stale.id, *args, admin_db, admin)
+            except HTTPException as exc:
+                check(exc.status_code == 409, f"{action.__name__} отклонён после подтверждения")
+            else:
+                check(False, f"{action.__name__} повторно изменил счёт")
+        await admin_db.refresh(stale)
+        check(stale.status == "succeeded" and stale.paid_at is not None
+              and (await load(moving)).status == "paid", "заявка и счёт оплачены согласованно")
+    await set_status(moving, ApplicationStatus.READY_FOR_CLIENT)
+
+
 async def run_checks() -> None:
     ids = await seed()
     first, moving, tokens = ids["first"], ids["moving"], ids["tokens"]
+    await check_invoice_decisions(moving)
     payouts_router.get_dadata_service = lambda: TrackerDaData(date.today())  # type: ignore[assignment]
     application_documents.parse_receipt_pdf = fake_parse  # type: ignore[assignment]
     csrf = secrets.token_urlsafe(16)
