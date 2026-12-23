@@ -242,29 +242,44 @@ async def test_empty_input_does_not_touch_the_database():
 
 
 @pytest.mark.asyncio
-async def test_first_read_creates_the_mark():
-    session = _FakeSession(_Result([]))
+async def test_read_mark_is_one_atomic_forward_only_write():
+    from unittest.mock import AsyncMock
+
+    session = AsyncMock()
     await mark_read(session, chat_id=CHAT_A, user_id=ME, when=T0)
-    assert len(session.added) == 1
-    assert session.added[0].last_read_at == T0
+    session.execute.assert_awaited_once()
+    stmt = session.execute.await_args.args[0].compile()
+    assert stmt.params["last_read_at"] == T0
+    assert "ON CONFLICT (chat_id, user_id) DO UPDATE" in str(stmt)
+    assert "greatest(" in str(stmt)
 
 
 @pytest.mark.asyncio
-async def test_read_mark_moves_only_forward():
-    """Вторая вкладка со старой историей не должна воскрешать прочитанное."""
-    existing = SimpleNamespace(chat_id=CHAT_A, user_id=ME, last_read_at=T0 + timedelta(hours=5))
-    session = _FakeSession(_Result([existing]))
-    await mark_read(session, chat_id=CHAT_A, user_id=ME, when=T0)
-    assert existing.last_read_at == T0 + timedelta(hours=5)
+async def test_offline_chat_email_is_generic_and_verified_only(monkeypatch):
+    from unittest.mock import AsyncMock
+    from app.routers import address_chats as route
 
+    def recipient(email, verified=True, active=True):
+        return SimpleNamespace(id=uuid4(), email=email, is_active=active,
+                               email_verified_at=T0 if verified else None)
 
-@pytest.mark.asyncio
-async def test_read_mark_advances_on_newer_time():
-    existing = SimpleNamespace(chat_id=CHAT_A, user_id=ME, last_read_at=T0)
-    session = _FakeSession(_Result([existing]))
-    later = T0 + timedelta(hours=5)
-    await mark_read(session, chat_id=CHAT_A, user_id=ME, when=later)
-    assert existing.last_read_at == later
+    people = [recipient("ok@example.org"), recipient("unknown@example.org", False),
+              recipient("inactive@example.org", active=False), recipient("admin@uradres-demo.ru"),
+              recipient("Admin2@uradres.net")]
+    mail, notices = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(route, "participants_for_notice", AsyncMock(return_value=people))
+    monkeypatch.setattr(route, "write_user_notification", notices)
+    monkeypatch.setattr(route, "send_email", mail)
+    await route._notify_offline(
+        AsyncMock(), SimpleNamespace(id=CHAT_A), SimpleNamespace(full_address="адрес офиса"),
+        SimpleNamespace(body="личный текст"), recipient("author@example.org"),
+        attachment_names=["секрет.pdf"],
+    )
+    assert notices.await_count == 4
+    mail.assert_awaited_once()
+    assert mail.await_args.kwargs["to"] == "ok@example.org"
+    for private in ("личный текст", "адрес офиса", "author@example.org", "секрет.pdf"):
+        assert private not in str(mail.await_args)
 
 
 # --- доступ к переписке по заявке ---

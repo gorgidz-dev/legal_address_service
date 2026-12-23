@@ -214,6 +214,9 @@ class _ChatThreadScreenState extends State<_ChatThreadScreen> {
       final messages = await widget.cabinet.messages(widget.chat.id);
       if (!mounted) return;
       setState(() => _messages = messages);
+      if (messages.isNotEmpty) {
+        await widget.cabinet.markChatRead(widget.chat.id, messages.last.id);
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() => _error = error);

@@ -59,21 +59,55 @@ export function AddressChatPanel({ chat, currentUser, onClose, onRead }: Props) 
     setLoading(true);
     setMessages([]);
     setError(null);
+    let newest: string | undefined;
+    let syncing = false;
+    let retry = false;
+    let ready = false;
+    async function acknowledge(id: string) {
+      await api.markChatRead(chat.id, id);
+      if (alive) onRead?.(chat.id);
+    }
     async function sync() {
+      if (!alive) return;
+      if (syncing) {
+        retry = true;
+        return;
+      }
+      syncing = true;
+      ready = false;
       try {
-        const history = await api.getChatMessages(chat.id);
-        if (!alive) return;
+        // При переподключении достаточно дойти до уже полученной истории.
+        const pages: AddressChatMessage[][] = [];
+        let before: string | undefined;
+        while (alive) {
+          const page = await api.getChatMessages(chat.id, before);
+          if (!alive) return;
+          if (!page.length) break;
+          if (page[0].id === before) throw new Error("Не удалось загрузить историю чата");
+          pages.push(page);
+          if (page.length < 50 || page.some(m => m.id === newest)) break;
+          before = page[0].id;
+        }
+        const history = pages.reverse().flat();
         setMessages(prev => {
           const merged = new Map(prev.map(message => [message.id, message]));
           for (const message of history) merged.set(message.id, message);
-          return [...merged.values()].sort((a, b) => a.created_at.localeCompare(b.created_at));
+          return [...merged.values()].sort((a, b) =>
+            a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
         });
-        await api.markChatRead(chat.id);
-        if (alive) onRead?.(chat.id);
+        setError(null);
+        ready = true;
+        newest = history[history.length - 1]?.id;
+        if (newest) await acknowledge(newest);
       } catch (err) {
         if (alive) setError((err as Error).message);
       } finally {
+        syncing = false;
         if (alive) setLoading(false);
+        if (retry) {
+          retry = false;
+          void sync();
+        }
       }
     }
     function connect() {
@@ -100,6 +134,8 @@ export function AddressChatPanel({ chat, currentUser, onClose, onRead }: Props) 
         try {
           const parsed = JSON.parse(event.data);
           if (parsed.type === "message" && parsed.payload) {
+            if (ready) void acknowledge(parsed.payload.id).catch(() => {});
+            else retry = true;
             setMessages((prev) => {
               if (prev.some((m) => m.id === parsed.payload.id)) return prev;
               return [...prev, parsed.payload as AddressChatMessage];

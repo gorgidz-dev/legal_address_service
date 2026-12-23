@@ -10,7 +10,8 @@ from datetime import datetime
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.enums import UserRole
@@ -88,7 +89,7 @@ async def participants_for_notice(
     """
     out: list[User] = []
     client = await db.get(User, chat.client_user_id)
-    if client is not None:
+    if client is not None and client.is_active:
         out.append(client)
 
     owners = (
@@ -233,15 +234,10 @@ async def mark_read(
     Метка только вперёд: параллельная вкладка, открытая на старой истории, не
     должна откатывать её назад и воскрешать уже прочитанное.
     """
-    row = (
-        await db.execute(
-            select(ChatRead).where(
-                ChatRead.chat_id == chat_id, ChatRead.user_id == user_id
-            )
+    stmt = insert(ChatRead).values(chat_id=chat_id, user_id=user_id, last_read_at=when)
+    await db.execute(
+        stmt.on_conflict_do_update(
+            index_elements=[ChatRead.chat_id, ChatRead.user_id],
+            set_={"last_read_at": func.greatest(ChatRead.last_read_at, stmt.excluded.last_read_at)},
         )
-    ).scalar_one_or_none()
-    if row is None:
-        db.add(ChatRead(chat_id=chat_id, user_id=user_id, last_read_at=when))
-        return
-    if when > row.last_read_at:
-        row.last_read_at = when
+    )

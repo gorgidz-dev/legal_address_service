@@ -43,11 +43,12 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import desc, select
+from sqlalchemy import desc, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.auth import get_current_user, utcnow
+from app.config import settings
 from app.database import AsyncSessionLocal, get_db
 from app.enums import AddressPublicationStatus, UserRole
 from app.models.address import Address
@@ -348,7 +349,7 @@ async def _notify_offline(
     address_short = address.full_address[:80]
 
     for user in participants:
-        if user.id == author.id or user.id in online:
+        if not user.is_active or user.id == author.id or user.id in online:
             continue
         try:
             await write_user_notification(
@@ -362,16 +363,15 @@ async def _notify_offline(
             )
         except Exception:  # noqa: BLE001
             logger.warning("notif write failed for user=%s", user.id, exc_info=True)
+        email = user.email.strip().lower() if user.email else ""
+        if (not user.email_verified_at or not email or email.endswith("@uradres-demo.ru")
+                or email == "admin2@uradres.net"):
+            continue
         try:
             await send_email(
                 to=user.email,
                 subject="Новое сообщение в чате по юридическому адресу",
-                body=(
-                    f"Адрес: {address.full_address}\n"
-                    f"Автор: {author.email}\n\n"
-                    f"{message.body or short_body}\n\n"
-                    "Открыть в личном кабинете."
-                ),
+                body=f"Откройте переписку в личном кабинете на {settings.public_base_url}",
             )
         except Exception:  # noqa: BLE001
             logger.warning("email send failed for user=%s", user.id, exc_info=True)
@@ -583,24 +583,29 @@ async def list_my_chats(
     return result
 
 
+async def _chat_cursor(db: AsyncSession, chat_id: UUID, message_id: UUID) -> AddressChatMessage:
+    cursor = await db.get(AddressChatMessage, message_id)
+    if cursor is None or cursor.chat_id != chat_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Сообщение не найдено")
+    return cursor
+
+
 @router.get("/{chat_id}/messages", response_model=list[ChatMessageRead])
 async def get_chat_messages(
     chat_id: UUID,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
+    before_id: UUID | None = None,
 ) -> list[ChatMessageRead]:
     chat, address = await _load_chat_with_address(db, chat_id)
     ensure_participant(user, chat, address)
-    # DESC + limit → берём свежие N; затем переворачиваем в ASC чтобы UI рисовал
-    # «снизу вверх по времени» без дополнительной сортировки.
+    msg = AddressChatMessage
+    query = select(msg, User).join(User, User.id == msg.author_user_id).where(msg.chat_id == chat_id)
+    if before_id is not None:
+        cursor = await _chat_cursor(db, chat_id, before_id)
+        query = query.where(tuple_(msg.created_at, msg.id) < tuple_(cursor.created_at, cursor.id))
     rows = (
-        await db.execute(
-            select(AddressChatMessage, User)
-            .join(User, User.id == AddressChatMessage.author_user_id)
-            .where(AddressChatMessage.chat_id == chat_id)
-            .order_by(desc(AddressChatMessage.created_at))
-            .limit(HISTORY_LIMIT)
-        )
+        await db.execute(query.order_by(desc(msg.created_at), desc(msg.id)).limit(HISTORY_LIMIT))
     ).all()
     rows = list(reversed(rows))
 
@@ -626,10 +631,12 @@ async def mark_chat_read(
     chat_id: UUID,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
+    through_id: UUID | None = None,
 ) -> Response:
     chat, address = await _load_chat_with_address(db, chat_id)
     ensure_participant(user, chat, address)
-    await mark_read(db, chat_id=chat.id, user_id=user.id, when=utcnow())
+    when = (await _chat_cursor(db, chat_id, through_id)).created_at if through_id else utcnow()
+    await mark_read(db, chat_id=chat.id, user_id=user.id, when=when)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -806,9 +813,8 @@ async def chat_websocket(
     # WS-handshake браузер сам прикладывает cookie.
     # Query-param ?token= намеренно не поддерживается: токен в URL утекает в
     # логи nginx/прокси, в history браузера и в Referer — это была дыра.
-    from app.config import settings as _settings
 
-    cookie_token = websocket.cookies.get(_settings.session_cookie_name)
+    cookie_token = websocket.cookies.get(settings.session_cookie_name)
     session_hash = hash_token(cookie_token) if cookie_token else ""
     user = await _ws_resolve_user(session_hash)
     if user is None:

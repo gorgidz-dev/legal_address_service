@@ -141,12 +141,29 @@ class CabinetRepository {
   }
 
   Future<List<ChatMessage>> messages(String chatId) async {
-    final response =
-        await _api.dio.get<List<dynamic>>('/chats/$chatId/messages');
-    return [
-      for (final item in response.data ?? const [])
-        ChatMessage.fromJson(item as Map<String, dynamic>),
-    ];
+    final pages = <List<ChatMessage>>[];
+    String? before;
+    while (true) {
+      final response = await _api.dio.get<List<dynamic>>(
+        '/chats/$chatId/messages',
+        queryParameters: {if (before != null) 'before_id': before},
+      );
+      final page = [
+        for (final item in response.data ?? const [])
+          ChatMessage.fromJson(item as Map<String, dynamic>),
+      ];
+      if (page.isEmpty) break;
+      if (page.first.id == before) throw StateError('Не удалось загрузить историю');
+      pages.add(page);
+      if (page.length < 50) break;
+      before = page.first.id;
+    }
+    return pages.reversed.expand((page) => page).toList();
+  }
+
+  Future<void> markChatRead(String chatId, String throughId) async {
+    await _api.dio.post<void>('/chats/$chatId/read',
+        queryParameters: {'through_id': throughId});
   }
 }
 

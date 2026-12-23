@@ -29,7 +29,7 @@ from app.database import AsyncSessionLocal
 from app.enums import AddressPublicationStatus, UserRole
 from app.main import app
 from app.models.address import Address
-from app.models.address_chat import ChatMessageAttachment
+from app.models.address_chat import AddressChatMessage, ChatMessageAttachment
 from app.models.provider import Provider
 from app.models.stored_file import StoredFile
 from app.models.user import User
@@ -359,6 +359,31 @@ async def run_checks() -> None:
             rows[0]["unread_count"] == 1,
             f"у собственника непрочитано только сообщение юриста: {rows[0]['unread_count']}",
         )
+
+        # Одна партия с одинаковым временем проверяет второй ключ сортировки.
+        async with AsyncSessionLocal() as db:
+            author_id = await db.scalar(select(User.id).where(User.role == "owner"))
+            db.add_all([
+                AddressChatMessage(chat_id=UUID(chat_id), author_user_id=author_id, body=str(i))
+                for i in range(55)
+            ])
+            await db.commit()
+        login_as("client")
+        path = f"/api/v1/chats/{chat_id}"
+        first = (await http.get(path + "/messages")).json()
+        previous = (await http.get(path + "/messages", params={"before_id": first[0]["id"]})).json()
+        check(len(first) == 50 and len({m["id"] for m in previous + first}) == 59,
+              "все страницы без пропусков и дублей")
+        check((await http.get("/api/v1/chats")).json()[0]["unread_count"] == 55,
+              "загрузка страниц не сбрасывает счётчик")
+        login_as("lawyer")
+        responses = await asyncio.gather(*[
+            http.post(path + "/read", params={"through_id": item["id"]})
+            for item in (first[-1], previous[0])
+        ])
+        check(all(r.status_code == 204 for r in responses), "одновременное чтение")
+        check((await http.get("/api/v1/chats")).json()[0]["unread_count"] == 0,
+              "старая вкладка не откатывает отметку")
 
 
 if __name__ == "__main__":

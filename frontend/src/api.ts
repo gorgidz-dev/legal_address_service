@@ -558,8 +558,8 @@ export const api = {
   openChatForApplication: (applicationId: string) =>
     request<AddressChat>(`/chats/applications/${applicationId}`, { method: "POST" }),
   listMyChats: () => request<AddressChat[]>(`/chats`),
-  getChatMessages: (chatId: string) =>
-    request<AddressChatMessage[]>(`/chats/${chatId}/messages`),
+  getChatMessages: (chatId: string, beforeId?: string) =>
+    request<AddressChatMessage[]>(`/chats/${chatId}/messages${beforeId ? "?before_id=" + beforeId : ""}`),
   postChatMessage: (chatId: string, body: string) =>
     request<AddressChatMessage>(`/chats/${chatId}/messages`, {
       method: "POST",
@@ -570,8 +570,8 @@ export const api = {
       method: "POST",
       body: form
     }),
-  markChatRead: (chatId: string) =>
-    request<void>(`/chats/${chatId}/read`, { method: "POST" }),
+  markChatRead: (chatId: string, throughId: string) =>
+    request<void>(`/chats/${chatId}/read?through_id=${throughId}`, { method: "POST" }),
 
   // ===== Owner address description =====
   ownerUpdateAddressDescription: (addressId: string, description: string | null) =>
