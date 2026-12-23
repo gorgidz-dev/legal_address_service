@@ -32,7 +32,7 @@ from app.schemas.marketplace import (
     PublicReviewRead,
     ReviewModerationAction,
 )
-from app.services.email_outbox import send_email
+from app.services.email_outbox import can_notify_by_email, send_email
 from app.services.notification_events import write_user_notification
 
 logger = logging.getLogger("address_reviews")
@@ -294,6 +294,7 @@ async def _notify_review_moderated(
     """
     if author is None:
         return
+    recipient = author.email if can_notify_by_email(author) else None
     address_short = (address.full_address[:80] if address else "адрес")
     if published:
         title = "Ваш отзыв опубликован"
@@ -319,8 +320,10 @@ async def _notify_review_moderated(
         await db.commit()
     except Exception:  # noqa: BLE001
         logger.warning("review-moderated notif failed review=%s", review.id, exc_info=True)
+    if not recipient:
+        return
     try:
-        await send_email(to=author.email, subject=title, body=body)
+        await send_email(to=recipient, subject=title, body=body)
     except Exception:  # noqa: BLE001
         logger.warning("review-moderated email failed review=%s", review.id, exc_info=True)
 

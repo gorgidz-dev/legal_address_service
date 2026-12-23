@@ -86,3 +86,24 @@ async def test_send_failure_is_swallowed(monkeypatch, caplog) -> None:
         # не должно бросить исключение
         await email_outbox.send_email(to="x@example.com", subject="s", body="b")
     assert any("email send failed" in r.message for r in caplog.records)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("backup", [None, "partners@uradres.net", "backup@example.com"])
+async def test_admin_backup_is_separate_and_survives_primary_failure(monkeypatch, backup):
+    sent = []
+    primary = "partners@uradres.net"
+
+    def deliver(to, subject, body):
+        sent.append(to)
+        if to == primary:
+            raise OSError("primary unavailable")
+
+    monkeypatch.setattr(email_outbox.settings, "smtp_host", "smtp.example.com")
+    monkeypatch.setattr(email_outbox.settings, "admin_notification_backup_email", backup)
+    monkeypatch.setattr(email_outbox, "_send_sync", deliver)
+    await email_outbox.send_admin_notification(to=primary, subject="заявка", body="кабинет")
+    assert sorted(sent) == sorted({primary, backup} - {None})
+    sent.clear()
+    await email_outbox.send_email(to="client@example.com", subject="подтверждение", body="ссылка")
+    assert sent == ["client@example.com"]

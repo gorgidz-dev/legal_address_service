@@ -6,6 +6,8 @@ from typing import Literal, Optional
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.contacts import OptionalEmail
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
@@ -55,6 +57,7 @@ class Settings(BaseSettings):
     smtp_use_tls: bool = True       # STARTTLS (порт 587)
     smtp_use_ssl: bool = False      # неявный SSL (порт 465)
     smtp_timeout: float = 15.0
+    admin_notification_backup_email: OptionalEmail = None
 
     # HMAC-SHA256 secret shared with the payment provider for inbound webhook verification.
     # Empty disables the endpoint (returns 503 — not configured).

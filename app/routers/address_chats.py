@@ -78,7 +78,7 @@ from app.services.chat_threads import (
     resolve_thread_for_application,
     unread_counts,
 )
-from app.services.email_outbox import send_email
+from app.services.email_outbox import can_notify_by_email, send_email
 from app.services.notification_events import write_user_notification
 from app.services.storage import (
     attachment_disposition,
@@ -363,9 +363,7 @@ async def _notify_offline(
             )
         except Exception:  # noqa: BLE001
             logger.warning("notif write failed for user=%s", user.id, exc_info=True)
-        email = user.email.strip().lower() if user.email else ""
-        if (not user.email_verified_at or not email or email.endswith("@uradres-demo.ru")
-                or email == "admin2@uradres.net"):
+        if not can_notify_by_email(user):
             continue
         try:
             await send_email(

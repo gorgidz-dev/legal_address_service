@@ -83,6 +83,8 @@ def _client(uid=None):
         role=UserRole.CLIENT.value,
         full_name="Алексей Морозов",
         email="client@example.com",
+        is_active=True,
+        email_verified_at=None,
     )
 
 

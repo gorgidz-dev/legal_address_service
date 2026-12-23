@@ -58,7 +58,7 @@ from app.schemas.auth import CurrentUserRead
 from app.services.address_photos import photo_to_public_dict
 from app.services.auth_security import hash_password_async
 from app.services.auth_sessions import create_session, extract_request_metadata
-from app.services.email_outbox import send_email
+from app.services.email_outbox import send_admin_notification
 from app.services.email_verification import issue_verification, send_verification_email
 from app.services.user_create import try_persist_user
 from app.services.rate_limit import (
@@ -576,7 +576,7 @@ async def create_provider_request(
     await db.refresh(new_request)
     queue_url = settings.public_base_url.rstrip("/") + "/app/provider-requests"
     background_tasks.add_task(
-        send_email,
+        send_admin_notification,
         to="partners@uradres.net",
         subject="uradres.net — новая заявка собственника",
         body=f"Поступила заявка на подключение адресов: {new_request.company_name}.\n"

@@ -14,8 +14,12 @@ import smtplib
 import ssl
 from email.message import EmailMessage
 from email.utils import formataddr, parseaddr
+from typing import TYPE_CHECKING
 
 from app.config import settings
+
+if TYPE_CHECKING:
+    from app.models.user import User
 
 logger = logging.getLogger("email_outbox")
 
@@ -71,3 +75,22 @@ async def send_email(*, to: str, subject: str, body: str) -> None:
         logger.info("email sent to=%s subject=%r", to, subject)
     except Exception:  # noqa: BLE001 — почта не должна ронять основной запрос
         logger.exception("email send failed to=%s subject=%r", to, subject)
+
+
+def can_notify_by_email(user: User) -> bool:
+    """Только для уведомлений. Ссылка подтверждения отправляется отдельно."""
+    email = (user.email or "").strip().lower()
+    return bool(
+        user.is_active and user.email_verified_at and email
+        and not email.endswith("@uradres-demo.ru") and email != "admin2@uradres.net"
+    )
+
+
+async def send_admin_notification(*, to: str, subject: str, body: str) -> None:
+    """Отдельные письма, чтобы получатели не видели адреса друг друга."""
+    recipients = [to]
+    backup = settings.admin_notification_backup_email
+    if backup and backup.lower() != to.lower():
+        recipients.append(backup)
+    # send_email обрабатывает сбои каждого SMTP-сеанса независимо.
+    await asyncio.gather(*(send_email(to=email, subject=subject, body=body) for email in recipients))
