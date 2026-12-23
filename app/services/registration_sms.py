@@ -39,10 +39,10 @@ async def issue(db: AsyncSession, phone: str, ip: str) -> UUID:
         raise HTTPException(429, "Повторный код можно запросить через минуту")
     if daily >= settings.registration_sms_daily_limit or hourly_ip >= 10 or daily_phone >= 5:
         raise HTTPException(429, "Достигнут лимит СМС. Попробуйте позже")
-    await db.execute(update(Sms).where(Sms.phone == phone).values(digest=None))
+    # Учитываем попытку в лимитах, но до ответа провайдера действует прежний код.
     challenge = uuid4()
     code = f"{secrets.randbelow(1000000):06d}"
-    db.add(Sms(id=challenge, phone=phone, ip=ip, created_at=now, digest=_digest(challenge, code)))
+    db.add(Sms(id=challenge, phone=phone, ip=ip, created_at=now, digest=None))
     await db.commit()
     number = phone[1:]
     data = {"api_id": settings.sms_ru_api_id, "to": number, "msg": f"uradres.net: код {code}", "json": "1"}
@@ -57,16 +57,28 @@ async def issue(db: AsyncSession, phone: str, ip: str) -> UUID:
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         accepted = False
     if not accepted:
-        await db.execute(update(Sms).where(Sms.id == challenge).values(digest=None))
-        await db.commit()
         raise HTTPException(503, "Не удалось отправить СМС. Повторите позже")
+
+    # Поздний ответ не должен вернуть старый код после более новой отправки.
+    # Под короткой блокировкой меняем оба кода в одной транзакции.
+    await db.execute(select(func.pg_advisory_xact_lock(9040040)))
+    latest = await db.scalar(
+        select(Sms.id).where(Sms.phone == phone).order_by(Sms.created_at.desc()).limit(1)
+    )
+    if latest != challenge:
+        raise HTTPException(409, "Для этого телефона уже запрошен новый код")
+    await db.execute(update(Sms).where(Sms.phone == phone, Sms.digest.is_not(None)).values(digest=None))
+    await db.execute(update(Sms).where(Sms.id == challenge).values(digest=_digest(challenge, code)))
+    await db.commit()
     return challenge
 
 
 async def consume(db: AsyncSession, challenge: UUID | None, phone: str | None, code: str | None) -> None:
     if not (challenge and phone and code):
         raise HTTPException(422, "Подтвердите телефон кодом из СМС")
-    row = await db.scalar(select(Sms).where(Sms.id == challenge).with_for_update())
+    row = await db.scalar(
+        select(Sms).where(Sms.id == challenge).with_for_update().execution_options(populate_existing=True)
+    )
     if (not row or not row.digest or row.phone != phone or row.failures >= 5
             or row.created_at <= utcnow() - timedelta(minutes=5)):
         raise HTTPException(422, "Запросите новый код для этого телефона")

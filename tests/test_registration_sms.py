@@ -8,7 +8,7 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.auth import utcnow
@@ -82,11 +82,31 @@ async def test_registration_sms_lifecycle(monkeypatch):
                 await db.commit()
             with pytest.raises(HTTPException, match="Запросите новый"):
                 await redeem(second, codes[-1])
+            async with sessions() as db:
+                third = await sms.issue(db, phone, "test")
+                third_code = codes[-1]
+                await db.execute(update(RegistrationSms).where(RegistrationSms.id == third)
+                                 .values(created_at=utcnow() - timedelta(minutes=2)))
+                await db.commit()
+            async with sessions() as db:
+                fourth = await sms.issue(db, phone, "test")
+                fourth_code = codes[-1]
+                await db.execute(update(RegistrationSms).where(RegistrationSms.id == fourth)
+                                 .values(created_at=utcnow() - timedelta(seconds=70)))
+                await db.commit()
+            with pytest.raises(HTTPException, match="Запросите новый"):
+                await redeem(third, third_code)
             accepted = False
             async with sessions() as db:
                 with pytest.raises(HTTPException) as refused:
                     await sms.issue(db, phone, "test")
                 assert refused.value.status_code == 503
+                # Отказ провайдера учитывается в лимитах, но старый код жив.
+                with pytest.raises(HTTPException) as limited:
+                    await sms.issue(db, phone, "test")
+                assert limited.value.status_code == 429
+                await db.rollback()
+            await redeem(fourth, fourth_code)
     finally:
         async with sessions() as db:
             await db.execute(delete(RegistrationSms).where(RegistrationSms.phone == phone, RegistrationSms.ip == "test"))
